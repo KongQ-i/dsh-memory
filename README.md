@@ -21,7 +21,7 @@ DeepSeek Harness 的本地优先长期记忆插件：跨会话保存你的偏好
 推荐通过 DSH 的插件索引安装（也是后续接收更新的路径）：
 
 1. 在 DSH 插件页启用「自定义插件索引」（实验性插件，或使用 DSH 自带的发现页），添加索引地址：
-   <https://raw.githubusercontent.com/KongQ-i/dsh-plugin-index/main/index.json>
+   `git+https://github.com/KongQ-i/dsh-plugin-index.git`（DSH 的 Git 索引源会读取仓库根目录的 `index.json`）。
 2. 在「发现」页找到 **dsh-memory** 并安装。索引固定到 GitHub 的完整提交，安装后可正常启用、卸载与回滚。
 3. 以后作者发布新版本时，自动流程会把新版本写入索引；打开/刷新插件页（索引缓存最多约 10 分钟）即可看到「更新」，点击后由 DSH 插件管理器替换到新提交。DSH 不会在后台自动安装更新。
 
