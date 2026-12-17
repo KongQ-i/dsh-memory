@@ -1,0 +1,552 @@
+/**
+ * 召回文本匹配原语（纯函数叶子模块，不依赖 recall.ts / ranking.ts）：
+ * - 时间提示解析：按 `display_timezone` 的日界/周界/月界计算窗口，支持“最近 N 天/周/月”、
+ *   “上周到今天”这类区间；只认独立时间表达，引号内文案与“最近记住”不触发（B5/B8/B14）。
+ * - 标签匹配：保留 exact > prefix，支持连字符/下划线/空格的短语标签 exact（B9）。
+ * - 摘要词命中：CJK 按子串，拉丁/数字按完整词边界，忽略纯数字与单字符/短拉丁词（B7）。
+ */
+import { DEFAULT_CONFIG } from "../config.js";
+import { isCjkText, normalizePhrase, phraseAtoms, splitScriptRuns, tokenizeSource } from "./tokenize.js";
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+export function normalizeToken(token) {
+    return token.trim().toLowerCase();
+}
+const formatters = new Map();
+function formatterFor(timeZone) {
+    let formatter = formatters.get(timeZone);
+    if (formatter === undefined) {
+        formatter = new Intl.DateTimeFormat('en-US', {
+            timeZone,
+            calendar: 'gregory',
+            numberingSystem: 'latn',
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+            hourCycle: 'h23',
+        });
+        formatters.set(timeZone, formatter);
+    }
+    return formatter;
+}
+function zonedPartsAt(epochMs, timeZone) {
+    const parts = formatterFor(timeZone).formatToParts(new Date(epochMs));
+    const value = (type) => {
+        const found = parts.find(part => part.type === type);
+        return found === undefined ? 0 : Number(found.value);
+    };
+    return {
+        year: value('year'),
+        month: value('month'),
+        day: value('day'),
+        hour: value('hour'),
+        minute: value('minute'),
+        second: value('second'),
+    };
+}
+function zoneOffsetAt(epochMs, timeZone) {
+    const parts = zonedPartsAt(epochMs, timeZone);
+    const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+    return asUtc - Math.floor(epochMs / 1000) * 1000;
+}
+/** 指定时区里某当地日期 00:00 对应的 UTC 毫秒（跨 DST 时迭代收敛到合法时刻）。 */
+function zonedMidnightMs(year, month, day, timeZone) {
+    const wall = Date.UTC(year, month - 1, day);
+    let instant = wall - zoneOffsetAt(wall, timeZone);
+    for (let round = 0; round < 2; round += 1) {
+        const next = wall - zoneOffsetAt(instant, timeZone);
+        if (next === instant)
+            break;
+        instant = next;
+    }
+    return instant;
+}
+function civilFromEpoch(ms) {
+    const date = new Date(ms);
+    return { year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() };
+}
+function addDays(date, days) {
+    return civilFromEpoch(Date.UTC(date.year, date.month - 1, date.day + days));
+}
+function weekdayOf(date) {
+    return new Date(Date.UTC(date.year, date.month - 1, date.day)).getUTCDay();
+}
+function midnightOf(date, timeZone) {
+    return zonedMidnightMs(date.year, date.month, date.day, timeZone);
+}
+const TIME_NUMBER_PATTERN = '\\d{1,4}|[零〇一二两三四五六七八九十百]+|几';
+const TIME_UNIT_PATTERN = '个小时|小时|分钟|个月|星期|礼拜|天|日|周|月|年';
+const RECENT_DURATION_TOKEN_RE = new RegExp(`^最近\\s*(?:(${TIME_NUMBER_PATTERN})\\s*)?(${TIME_UNIT_PATTERN})$`);
+const DURATION_TOKEN_RE = new RegExp(`^(?:(${TIME_NUMBER_PATTERN})\\s*)?(${TIME_UNIT_PATTERN})$`);
+function parseCountText(raw) {
+    if (/^\d+$/.test(raw))
+        return Number.parseInt(raw, 10);
+    const digits = {
+        零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9,
+    };
+    let total = 0;
+    let current = 0;
+    let saw = false;
+    for (const char of raw) {
+        if (char === '百') {
+            total += (current === 0 ? 1 : current) * 100;
+            current = 0;
+            saw = true;
+        }
+        else if (char === '十') {
+            total += (current === 0 ? 1 : current) * 10;
+            current = 0;
+            saw = true;
+        }
+        else if (Object.hasOwn(digits, char)) {
+            current = digits[char];
+            saw = true;
+        }
+        else {
+            return null;
+        }
+    }
+    return saw ? total + current : null;
+}
+function recentWindow(numberText, unit, nowMs) {
+    const vague = numberText === '几';
+    let count = 1;
+    if (numberText !== undefined && !vague) {
+        const parsed = parseCountText(numberText);
+        if (parsed === null || parsed <= 0)
+            return { label: '最近7天', sinceMs: nowMs - 7 * DAY_MS, untilMs: nowMs };
+        count = parsed;
+    }
+    const resolvedUnit = unit ?? '天';
+    // 未写数量（仅“最近”）按 7 天；泛指“几”按各单位的轻量默认值。
+    const amount = (perUnit, defaultWhenBare, defaultWhenVague) => {
+        if (numberText === undefined)
+            return defaultWhenBare;
+        if (vague)
+            return defaultWhenVague;
+        return count * perUnit;
+    };
+    if (resolvedUnit === '小时' || resolvedUnit === '个小时') {
+        const hours = Math.min(Math.max(Math.round(amount(1, 1, 3)), 1), 24 * 365);
+        return { label: `最近${hours}小时`, sinceMs: nowMs - hours * HOUR_MS, untilMs: nowMs };
+    }
+    let days;
+    switch (resolvedUnit) {
+        case '周':
+        case '星期':
+        case '礼拜':
+            days = amount(7, 7, 14);
+            break;
+        case '个月':
+        case '月':
+            days = amount(30, 30, 60);
+            break;
+        case '年':
+            days = amount(365, 365, 365);
+            break;
+        default:
+            days = amount(1, 7, 7);
+            break;
+    }
+    const bounded = Math.min(Math.max(Math.round(days), 1), 365);
+    return { label: `最近${bounded}天`, sinceMs: nowMs - bounded * DAY_MS, untilMs: nowMs };
+}
+function dayWindow(kind, nowMs, today, timeZone) {
+    const offset = kind === '今天' ? 0 : kind === '昨天' ? -1 : -2;
+    const day = addDays(today, offset);
+    const sinceMs = midnightOf(day, timeZone);
+    const untilMs = kind === '今天' ? nowMs : midnightOf(addDays(today, offset + 1), timeZone);
+    return { label: kind, sinceMs, untilMs };
+}
+function weekWindow(kind, nowMs, today, timeZone) {
+    const offset = (weekdayOf(today) + 6) % 7;
+    const monday = addDays(today, -offset);
+    if (kind === '上周') {
+        return { label: '上周', sinceMs: midnightOf(addDays(monday, -7), timeZone), untilMs: midnightOf(monday, timeZone) };
+    }
+    return { label: '本周', sinceMs: midnightOf(monday, timeZone), untilMs: nowMs };
+}
+function monthWindow(kind, nowMs, today, timeZone) {
+    const firstThis = zonedMidnightMs(today.year, today.month, 1, timeZone);
+    if (kind === '上个月')
+        return { label: '上个月', sinceMs: zonedMidnightMs(today.year, today.month - 1, 1, timeZone), untilMs: firstThis };
+    return { label: '这个月', sinceMs: firstThis, untilMs: nowMs };
+}
+function fixedWindow(word, nowMs, today, timeZone) {
+    switch (word) {
+        case '前天':
+        case '昨天':
+        case '今天':
+            return dayWindow(word, nowMs, today, timeZone);
+        case '上周':
+        case '本周':
+        case '这周':
+            return weekWindow(word, nowMs, today, timeZone);
+        case '上月':
+        case '上个月':
+            return monthWindow('上个月', nowMs, today, timeZone);
+        case '本月':
+        case '这个月':
+            return monthWindow('这个月', nowMs, today, timeZone);
+        default:
+            return dayWindow('今天', nowMs, today, timeZone);
+    }
+}
+// ---------------------------------------------------------------------------
+// 原文解析（优先）：去掉引号内文案，只认独立时间表达，支持区间
+// ---------------------------------------------------------------------------
+function maskQuotedText(text) {
+    let masked = text;
+    const patterns = [
+        /「[^」]*」/g, /『[^』]*』/g, /“[^”]*”/g, /‘[^’]*’/g, /《[^》]*》/g, /`[^`]*`/g, /"[^"]*"/g,
+    ];
+    for (const pattern of patterns)
+        masked = masked.replace(pattern, match => ' '.repeat(match.length));
+    return masked;
+}
+const RECENT_CONTINUATIONS = [
+    '的', '在', '有', '很', '都', '总', '一直', '还', '也', '又', '没',
+    '怎么', '怎样', '怎么样', '咋', '如何', '什么', '啥', '哪', '谁', '几', '多少', '多久', '何时', '时候', '以来',
+    '发生', '过得', '忙', '好', '这', '那', '些', '一些', '几次', '一次', '新', '变化', '进展', '情况', '状态',
+    '问题', '讨论', '聊', '问', '说', '做', '去', '买', '吃', '看', '玩', '用', '学', '写', '改',
+    '更新', '调整', '修复', '发布', '上线', '出', '来', '回', '开始', '结束', '完', '吗', '呢', '过',
+];
+/**
+ * “最近”只有独立出现（后面是标点/空白/结尾），或接常见时间副词/助词/疑问/动词时才当作时间表达；
+ * “最近记住”“最近查看”这类 UI 文案里的复合词不触发。
+ */
+function recentStandsAlone(rest) {
+    const trimmed = rest.replace(/^\s+/u, '');
+    if (trimmed === '')
+        return true;
+    const first = [...trimmed][0];
+    if (!isCjkText(first))
+        return /[\p{P}\p{S}\s]/u.test(first);
+    return RECENT_CONTINUATIONS.some(word => trimmed.startsWith(word));
+}
+function scanMaskedWindows(masked, nowMs, today, timeZone) {
+    const windows = [];
+    const scanner = new RegExp(`最近\\s*(?:(${TIME_NUMBER_PATTERN})\\s*)?(${TIME_UNIT_PATTERN})|最近`, 'g');
+    let match;
+    while ((match = scanner.exec(masked)) !== null) {
+        const raw = match[0];
+        const start = match.index;
+        const end = start + raw.length;
+        if (raw === '最近') {
+            if (!recentStandsAlone(masked.slice(end)))
+                continue;
+            windows.push({ ...recentWindow(undefined, undefined, nowMs), start, end });
+            continue;
+        }
+        windows.push({ ...recentWindow(match[1], match[2], nowMs), start, end });
+    }
+    const fixed = /前天|昨天|今天|上个月|这个月|上周|本周|这周|上月|本月/g;
+    while ((match = fixed.exec(masked)) !== null) {
+        const raw = match[0];
+        const start = match.index;
+        windows.push({ ...fixedWindow(raw, nowMs, today, timeZone), start, end: start + raw.length });
+    }
+    windows.sort((left, right) => left.start - right.start);
+    return windows;
+}
+const RANGE_CONNECTOR = /^\s*(?:到|至|~|～|—|–|-|to|until|through)\s*$/i;
+/** 把单个或多个时间窗合成为一个提示：多个窗口取并集；用“到/至/…”连接时 label 记为“A到B”。 */
+function hintFromWindows(windows, maskedText) {
+    const present = windows.filter(window => Number.isFinite(window.sinceMs) && Number.isFinite(window.untilMs));
+    if (present.length === 0)
+        return null;
+    if (present.length === 1) {
+        const only = present[0];
+        return { label: only.label, since: new Date(only.sinceMs).toISOString(), until: new Date(only.untilMs).toISOString() };
+    }
+    const ordered = [...present].sort((left, right) => (left.start ?? 0) - (right.start ?? 0));
+    let allConnected = maskedText !== undefined;
+    if (allConnected) {
+        const source = maskedText;
+        for (let index = 0; index + 1 < ordered.length; index += 1) {
+            const left = ordered[index];
+            const right = ordered[index + 1];
+            if (left.end === undefined || right.start === undefined || right.start < left.end
+                || !RANGE_CONNECTOR.test(source.slice(left.end, right.start))) {
+                allConnected = false;
+                break;
+            }
+        }
+    }
+    const unique = [];
+    for (const window of ordered) {
+        if (!unique.some(item => item.sinceMs === window.sinceMs && item.untilMs === window.untilMs && item.label === window.label))
+            unique.push(window);
+    }
+    if (unique.length === 1) {
+        const only = unique[0];
+        return { label: only.label, since: new Date(only.sinceMs).toISOString(), until: new Date(only.untilMs).toISOString() };
+    }
+    const sinceMs = Math.min(...unique.map(window => window.sinceMs));
+    const untilMs = Math.max(...unique.map(window => window.untilMs));
+    return {
+        label: unique.map(window => window.label).join(allConnected ? '到' : '、'),
+        since: new Date(sinceMs).toISOString(),
+        until: new Date(untilMs).toISOString(),
+    };
+}
+// ---------------------------------------------------------------------------
+// tokens-only 兜底（手写 tokens / 拷贝后丢失原文时）：只认完整时间词，绝不从任意位置捡数字
+// ---------------------------------------------------------------------------
+const FIXED_TIME_WORDS = new Set([
+    '前天', '昨天', '今天', '本周', '这周', '上周', '上月', '本月', '上个月', '这个月',
+]);
+const SEPARATE_UNITS = new Set([
+    '天', '日', '周', '星期', '礼拜', '个月', '月', '年', '小时', '个小时', '分钟',
+]);
+function tokenWindows(tokens, nowMs, today, timeZone) {
+    const windows = [];
+    for (let index = 0; index < tokens.length; index += 1) {
+        const raw = tokens[index].trim();
+        if (raw === '')
+            continue;
+        if (raw === '最近') {
+            const next = index + 1 < tokens.length ? tokens[index + 1].trim() : '';
+            if (next === '') {
+                windows.push(recentWindow(undefined, undefined, nowMs));
+                continue;
+            }
+            if (/^\d{1,4}$/.test(next) || /^[零〇一二两三四五六七八九十百]+$/.test(next)) {
+                let unit;
+                const unitToken = index + 2 < tokens.length ? tokens[index + 2].trim() : '';
+                if (SEPARATE_UNITS.has(unitToken))
+                    unit = unitToken;
+                windows.push(recentWindow(next, unit, nowMs));
+                continue;
+            }
+            if (next === '几') {
+                let unit;
+                const unitToken = index + 2 < tokens.length ? tokens[index + 2].trim() : '';
+                if (SEPARATE_UNITS.has(unitToken))
+                    unit = unitToken;
+                windows.push(recentWindow(next, unit, nowMs));
+                continue;
+            }
+            const compact = DURATION_TOKEN_RE.exec(next);
+            if (compact !== null) {
+                windows.push(recentWindow(compact[1], compact[2], nowMs));
+                continue;
+            }
+            // 后面不是时长/独立边界（如“最近 记住”被拆成两个 token）：不当作时间表达。
+            continue;
+        }
+        if (raw.startsWith('最近')) {
+            const compact = RECENT_DURATION_TOKEN_RE.exec(raw);
+            if (compact !== null)
+                windows.push(recentWindow(compact[1], compact[2], nowMs));
+            continue;
+        }
+        if (FIXED_TIME_WORDS.has(raw))
+            windows.push(fixedWindow(raw, nowMs, today, timeZone));
+    }
+    return windows;
+}
+/**
+ * 解析时间提示。
+ * @param tokens 查询词；由 `tokenize()` 原样产出时，即使不传 `text` 也能通过 WeakMap 取回原文按原文规则解析。
+ * @param now 当前时刻（Date 或 ISO 字符串）。
+ * @param timeZone IANA 时区，默认 `DEFAULT_CONFIG.display_timezone`（Asia/Shanghai），不看宿主本地时区。
+ * @param text 原始查询文本（应当只含当前用户消息）；省略时回退 tokens-only 规则。
+ */
+export function parseTimeHint(tokens, now = new Date(), timeZone = DEFAULT_CONFIG.display_timezone, text) {
+    const list = Array.isArray(tokens) ? tokens.filter((token) => typeof token === 'string') : [];
+    // 调用方可能传 ISO 字符串（UtcInstant），统一转成 Date 再算窗口。
+    const current = now instanceof Date ? new Date(now.getTime()) : new Date(now);
+    if (!Number.isFinite(current.getTime()))
+        return null;
+    const nowMs = current.getTime();
+    const parts = zonedPartsAt(nowMs, timeZone);
+    const today = { year: parts.year, month: parts.month, day: parts.day };
+    const rawText = typeof text === 'string' && text.trim() !== '' ? text : tokenizeSource(tokens);
+    if (rawText !== undefined) {
+        const masked = maskQuotedText(rawText);
+        return hintFromWindows(scanMaskedWindows(masked, nowMs, today, timeZone), masked);
+    }
+    if (list.length === 0)
+        return null;
+    return hintFromWindows(tokenWindows(list, nowMs, today, timeZone), undefined);
+}
+// ---------------------------------------------------------------------------
+// 标签精确/前缀匹配（B9）
+// ---------------------------------------------------------------------------
+function hasAtomSequence(runs, atoms) {
+    if (atoms.length === 0 || runs.length < atoms.length)
+        return false;
+    for (let start = 0; start + atoms.length <= runs.length; start += 1) {
+        let equal = true;
+        for (let offset = 0; offset < atoms.length; offset += 1) {
+            if (runs[start + offset] !== atoms[offset]) {
+                equal = false;
+                break;
+            }
+        }
+        if (equal)
+            return true;
+    }
+    return false;
+}
+/**
+ * 原文短语块里的标签短语：命中窗口两侧只能是块边界或 CJK 文字。
+ * 这样“使用 dsh-memory 插件”/“使用dsh-memory插件”可 exact，而
+ * “x-dsh-memory”/“dsh-memoryx”里的更长拉丁标识符不会被当成完整标签。
+ */
+function hasTagPhrase(runs, atoms) {
+    if (atoms.length === 0 || runs.length < atoms.length)
+        return false;
+    for (let start = 0; start + atoms.length <= runs.length; start += 1) {
+        let equal = true;
+        for (let offset = 0; offset < atoms.length; offset += 1) {
+            if (runs[start + offset] !== atoms[offset]) {
+                equal = false;
+                break;
+            }
+        }
+        if (!equal)
+            continue;
+        const before = runs[start - 1];
+        const after = runs[start + atoms.length];
+        if ((before === undefined || isCjkText(before)) && (after === undefined || isCjkText(after)))
+            return true;
+    }
+    return false;
+}
+/**
+ * 原文 → 允许连字符/下划线/空白连接的短语块（标点/换行等硬分隔会切断短语）。
+ * 每块是脚本 run 序列："使用dsh-memory插件" → ["使用","dsh","memory","插件"]。
+ */
+function phraseRunsByChunk(text) {
+    const chunks = [];
+    for (const chunk of text.toLowerCase().split(/[^\p{L}\p{N}\s_-]+/u)) {
+        if (chunk === '')
+            continue;
+        const runs = [];
+        for (const part of chunk.split(/[\s_-]+/u)) {
+            if (part === '')
+                continue;
+            for (const run of splitScriptRuns(part))
+                runs.push(run);
+        }
+        if (runs.length > 0)
+            chunks.push(runs);
+    }
+    return chunks;
+}
+/** 最强标签匹配：任一 exact 即 exact，否则任一 prefix 即 prefix。 */
+export function matchTags(tags, tokens, text) {
+    const needles = (Array.isArray(tokens) ? tokens : [])
+        .filter((token) => typeof token === 'string')
+        .map(normalizeToken)
+        .filter(token => token !== '');
+    if (needles.length === 0)
+        return null;
+    const needleKeys = needles.map(normalizePhrase).filter(key => key !== '');
+    if (needleKeys.length === 0)
+        return null;
+    const rawText = typeof text === 'string' && text.trim() !== '' ? text : tokenizeSource(tokens);
+    const chunks = rawText === undefined ? null : phraseRunsByChunk(rawText);
+    // 没有原文时的兜底：把 tokens 拆成原子序列，用相邻原子识别短语（tokens 来自 tokenize 时原子词在前）。
+    const flatAtoms = chunks === null
+        ? (Array.isArray(tokens) ? tokens : []).flatMap(token => typeof token === 'string' ? phraseAtoms(token) : [])
+        : [];
+    let sawPrefix = false;
+    for (const tag of Array.isArray(tags) ? tags : []) {
+        if (typeof tag !== 'string')
+            continue;
+        const tagKey = normalizePhrase(tag);
+        if (tagKey === '')
+            continue;
+        const atoms = phraseAtoms(tag);
+        if (atoms.length === 0)
+            continue;
+        if (needleKeys.includes(tagKey))
+            return 'exact';
+        if (chunks !== null) {
+            if (chunks.some(runs => hasTagPhrase(runs, atoms)))
+                return 'exact';
+        }
+        else if (hasAtomSequence(flatAtoms, atoms)) {
+            return 'exact';
+        }
+        if (!sawPrefix && needleKeys.some(needle => tagKey.startsWith(needle)))
+            sawPrefix = true;
+    }
+    return sawPrefix ? 'prefix' : null;
+}
+// ---------------------------------------------------------------------------
+// 摘要词命中（B7）
+// ---------------------------------------------------------------------------
+const DIGIT_ONLY = /^\p{N}+$/u;
+const LETTER = /\p{L}/u;
+// 拉丁词边界：只有拉丁字母与数字算词内字符；CJK 紧邻（“修复bug后”）算词边界。
+const WORD_CHAR = /[\p{Script=Latin}\p{N}]/u;
+function letterCount(token) {
+    let letters = 0;
+    for (const char of token) {
+        if (LETTER.test(char))
+            letters += 1;
+    }
+    return letters;
+}
+function containsStandaloneWord(haystack, needle) {
+    let from = 0;
+    while (from <= haystack.length - needle.length) {
+        const index = haystack.indexOf(needle, from);
+        if (index < 0)
+            return false;
+        const before = index > 0 ? haystack[index - 1] : undefined;
+        const afterIndex = index + needle.length;
+        const after = afterIndex < haystack.length ? haystack[afterIndex] : undefined;
+        const beforeIsWord = before !== undefined && WORD_CHAR.test(before);
+        const afterIsWord = after !== undefined && WORD_CHAR.test(after);
+        if (!beforeIsWord && !afterIsWord)
+            return true;
+        from = index + 1;
+    }
+    return false;
+}
+/**
+ * 摘要里出现的不同查询词个数（大小写不敏感，重复词去重）：
+ * - 含 CJK 的词按子串（至少 2 个 CJK 字符）；例如 "配置" 命中 "默认配置已调整"。
+ * - 其余按完整词边界匹配，且至少 3 个字母；纯数字与 "bu"/"ug"/"2"/"0" 这类碎片不计。
+ *   "bug" 命中 "修复 bug"，但不命中 "debugging"；"go" 不命中 "Google"。
+ */
+export function countSummaryWordHits(summary, tokens) {
+    if (typeof summary !== 'string' || summary === '' || !Array.isArray(tokens))
+        return 0;
+    const haystack = summary.toLowerCase();
+    const seen = new Set();
+    let hits = 0;
+    for (const token of tokens) {
+        if (typeof token !== 'string')
+            continue;
+        const needle = normalizeToken(token);
+        if (needle === '' || seen.has(needle))
+            continue;
+        seen.add(needle);
+        if (isCjkText(needle)) {
+            let cjk = 0;
+            for (const char of needle) {
+                if (isCjkText(char))
+                    cjk += 1;
+            }
+            if (cjk < 2)
+                continue;
+            if (haystack.includes(needle))
+                hits += 1;
+            continue;
+        }
+        if (DIGIT_ONLY.test(needle) || letterCount(needle) < 3)
+            continue;
+        if (containsStandaloneWord(haystack, needle))
+            hits += 1;
+    }
+    return hits;
+}

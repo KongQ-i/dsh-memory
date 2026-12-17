@@ -1,0 +1,24 @@
+- insert:
+    - id: dsh-memory
+      name: 'dsh-memory'
+      config:
+        # ── 后台维护 ──
+        # 每小时自动归档：按衰减规则处理到期记忆（热→冷→删除）
+        auto_archive: true
+        # 每天自动导入一次本机其他 AI 工具的记忆（扫描并去重）
+        auto_import: true
+        # ── 召回行为 ──
+        # 每次请求自动召回相关记忆并注入上下文；会增加 token 消耗
+        auto_recall: false
+        # 命中采集模式：injected（注入即记）或 admitted（仅已提交事件）
+        hit_mode: injected
+        # ── 存储位置 ──
+        # 记忆目录；留空用 ~/.dsh/memory
+        memory_root: ''
+        # 允许记忆目录位于同步盘或网络盘（有并发写风险）
+        allow_unsafe_root: false
+        # ── 面板外观 ──
+        # 面板是否显示真实星云底图
+        nebula_bg: true
+        # 底图透明度：0 完全看不见，1 最明显
+        nebula_opacity: 0.46

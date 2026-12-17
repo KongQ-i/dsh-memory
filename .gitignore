@@ -1,0 +1,20 @@
+node_modules/
+history/
+
+# local build/release artifacts and developer scratch (never publish)
+*.tgz
+*.tar.gz
+*.zip
+*.log
+*.bak
+*.backup
+*.tsbuildinfo
+*.local.*
+.env
+.env.*
+!.env.example
+backup/
+backups/
+patch-*.py
+preview.html
+dsh-memory-*.tgz
