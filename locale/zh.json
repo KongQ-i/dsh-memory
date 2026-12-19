@@ -181,6 +181,8 @@
     "idxFound": "找到 {n} 条 / 共 {total} 条",
     "idxUnknownDate": "日期未知",
     "idxExpand": "展开全文",
-    "idxCollapse": "收起"
+    "idxCollapse": "收起",
+    "updateAvailable": "发现新版本 {version}",
+    "updateReleaseTitle": "在 GitHub 查看此次发布"
   }
 }

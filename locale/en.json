@@ -181,6 +181,8 @@
     "idxFound": "{n} of {total}",
     "idxUnknownDate": "Date unknown",
     "idxExpand": "Show full summary",
-    "idxCollapse": "Collapse"
+    "idxCollapse": "Collapse",
+    "updateAvailable": "Update available {version}",
+    "updateReleaseTitle": "View this release on GitHub"
   }
 }
