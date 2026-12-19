@@ -3787,7 +3787,8 @@ window.__ModuleLoader__.load({
           if (!Number.isFinite(at)) continue;
           const d = new Date(at);
           if (d.getFullYear() !== year) continue;
-          const key = d.getMonth() * 100 + d.getDate();
+          // getMonth() 是 0 基，渲染用的 month 是 1 基；这里必须 +1，否则整月数据错位一个月。
+          const key = (d.getMonth() + 1) * 100 + d.getDate();
           counts.set(key, (counts.get(key) || 0) + 1);
           total += 1;
           if (earliest === null || key < earliest) earliest = key;
@@ -3804,8 +3805,8 @@ window.__ModuleLoader__.load({
         return {
           year, counts, total, peak, months,
           sumWeeks: months.reduce((sum, item) => sum + item.weeks, 0),
-          earliest: earliest === null ? now.getMonth() * 100 + now.getDate() : earliest,
-          today: now.getMonth() * 100 + now.getDate(),
+          earliest: earliest === null ? (now.getMonth() + 1) * 100 + now.getDate() : earliest,
+          today: (now.getMonth() + 1) * 100 + now.getDate(),
         };
       }, [entries]);
       const levelOf = count => (count <= 0 ? 0 : Math.min(5, Math.ceil((count / Math.max(1, model.peak)) * 5)));

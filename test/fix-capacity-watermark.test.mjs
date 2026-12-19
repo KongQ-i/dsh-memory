@@ -212,7 +212,7 @@ test('max-tokens 连错 3 次后放弃本轮并推进水位，避免无限烧模
     }
 });
 
-test('提取调用关掉推理并给足 token 预算', async () => {
+test('提取调用不指定推理档位并给足 token 预算', async () => {
     const root = await mkdtemp(join(tmpdir(), 'dsh-memory-budget-'));
     try {
         const calls = [];
@@ -230,7 +230,9 @@ test('提取调用关掉推理并给足 token 预算', async () => {
         await extractor.flush({ force: true });
         assert.equal(calls.length, 1);
         assert.ok(calls[0].maxTokens >= 4000, `预算应 ≥4000，实际 ${calls[0].maxTokens}`);
-        assert.equal(calls[0].reasoningEffort, 'none');
+        // 宿主只接受模型真实支持的档位；写死 'none' 会被提供方以 UNSUPPORTED_REASONING_EFFORT 拒绝。
+        // 省略该字段，让适配器按模型自身能力走默认策略。
+        assert.equal(Object.hasOwn(calls[0], 'reasoningEffort'), false);
         extractor.dispose();
     }
     finally {

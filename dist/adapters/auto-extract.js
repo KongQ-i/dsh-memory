@@ -32,13 +32,6 @@ const MODEL_TIMEOUT_MS = 90_000;
  * 1.11.0 起 8192 -> 16384：一次长会话可能产出十几条候选，8192 在推理型模型上仍会截断。
  */
 const MODEL_MAX_TOKENS = 16384;
-/**
- * 提取调用一律关掉推理。
- *
- * 这是纯结构化抽取任务（把对话映射成固定字段的 JSON），不需要思考链；
- * 推理只会吃掉正文预算，把结果变成空数组。宿主不支持该字段时会忽略，不影响调用。
- */
-const MODEL_REASONING_EFFORT = 'none';
 /** 锁记录允许的 runId 最大长度（与 storage/lock.ts 的 RUN_ID 保持一致）。 */
 const RUN_ID_MAX = 128;
 /**
@@ -301,7 +294,6 @@ export function createAutoExtractor(options) {
             model: target.model,
             messages: [{ role: 'user', content: [{ type: 'text', text: prompt }] }],
             maxTokens: MODEL_MAX_TOKENS,
-            reasoningEffort: MODEL_REASONING_EFFORT,
             temperature: 0.2,
             ...(signal === undefined ? {} : { signal }),
         });
@@ -353,7 +345,7 @@ export function createAutoExtractor(options) {
         persist();
     }
     /**
-     * 模型被 max-tokens 截断 / 输出无法解析成 JSON 数组：
+     * 模型调用失败 / 被 max-tokens 截断 / 输出无法解析成 JSON 数组：
      * 保留快照缓冲和 activity，不推进水位；计入 3 次上限，达到上限才放弃本轮（推进水位并清缓冲），
      * 避免对同一段对话无休止地烧模型调用。
      */
@@ -393,6 +385,12 @@ export function createAutoExtractor(options) {
             const reply = await callModel(buildExtractPrompt(transcript));
             const output = reply.text;
             const finishReason = reply.finish && reply.finish.reason;
+            // 流以 error / aborted 结束 = 这一轮模型调用失败，不是「对话里没有值得记的」。
+            // 失败时必须保留缓冲等下一轮重试，绝不能像正常空答案那样推进水位（否则这段对话永久丢失）。
+            if (finishReason && (finishReason.kind === 'error' || finishReason.kind === 'aborted')) {
+                logModelReply(reply, sessionId, '自动提取：模型调用失败');
+                return retryLater(state, snapshot, lastId, coveredActivity, sessionId, 'model-error', '自动提取：模型流未正常完成');
+            }
             if (output.trim() === '') {
                 logModelReply(reply, sessionId, '自动提取：模型无输出');
                 // 被 max-tokens 截断 = 这一轮根本没得到答案，不是「读完了没有值得记的」：

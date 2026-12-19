@@ -252,3 +252,51 @@ test('模型无输出：算成功（推进水位），不反复重试', async ()
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('模型流报错：保留缓冲并等待重试，不把失败当空答案推进水位', async () => {
+  const root = await tempDir();
+  try {
+    let calls = 0;
+    const llm = {
+      stream() {
+        calls += 1;
+        return (async function* () {
+          if (calls === 1) {
+            yield {
+              type: 'finish',
+              reason: {
+                kind: 'error',
+                failure: {
+                  code: 'UNSUPPORTED_REASONING_EFFORT',
+                  message: 'provider "p" model "m" does not support reasoning effort "none"',
+                },
+              },
+            };
+            return;
+          }
+          yield { type: 'text-delta', index: 0, text: REPLY };
+          yield { type: 'finish', reason: { kind: 'stop' } };
+        })();
+      },
+    };
+    const extractor = makeExtractor(root, { llm });
+    extractor.recordBatch('s1', [
+      message('u1', 'user', '以后回复都用中文'),
+      message('a1', 'assistant', '好的，之后都用中文'),
+    ]);
+    const [failed] = await extractor.flush({ force: true });
+    assert.equal(failed.skipped, 'model-error');
+    assert.equal(calls, 1);
+    assert.equal(extractor.status()[0].buffered, 2, '失败后必须保留缓冲');
+    assert.equal(extractor.status()[0].watermark, null, '失败后不能推进水位');
+    const [retried] = await extractor.flush({ force: true });
+    assert.equal(retried.written, 1);
+    assert.equal(calls, 2, '下一轮应真正重试');
+    assert.equal(extractor.status()[0].buffered, 0);
+    assert.equal(extractor.status()[0].watermark, 'a1');
+    extractor.dispose();
+  }
+  finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
