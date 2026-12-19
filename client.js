@@ -117,7 +117,13 @@ window.__ModuleLoader__.load({
         capGrowTo: '扩充到 {n}', capMax: '已是最高档',
         clearSearch: '清除搜索', copyPath: '复制路径', copied: '已复制', noPinned: '暂无置顶',
         updatedAt: '更新于 {time}',
-        calSummary: '记忆日历：{year} 年 {active} 天有记录，共 {total} 条记忆'
+        calSummary: '记忆日历：{year} 年 {active} 天有记录，共 {total} 条记忆',
+        idxGroup: '分组', idxTimeline: '时间', idxViews: '视图',
+        idxGroupBy: '分组方式', idxByCategory: '类别', idxByState: '状态',
+        idxSort: '排序', idxNewest: '最新创建', idxOldest: '最早创建',
+        idxRecent: '最近强化', idxStale: '最久未强化',
+        idxFound: '找到 {n} 条 / 共 {total} 条', idxUnknownDate: '日期未知',
+        idxExpand: '展开全文', idxCollapse: '收起'
       },
       en: {
         label: 'Memory',
@@ -201,7 +207,13 @@ window.__ModuleLoader__.load({
         capGrowTo: 'Raise to {n}', capMax: 'Already at max',
         clearSearch: 'Clear search', copyPath: 'Copy path', copied: 'Copied', noPinned: 'No pinned memories',
         updatedAt: 'Updated {time}',
-        calSummary: 'Memory calendar: {active} active days in {year}, {total} memories'
+        calSummary: 'Memory calendar: {active} active days in {year}, {total} memories',
+        idxGroup: 'Groups', idxTimeline: 'Timeline', idxViews: 'Views',
+        idxGroupBy: 'Group by', idxByCategory: 'Category', idxByState: 'Status',
+        idxSort: 'Sort', idxNewest: 'Newest', idxOldest: 'Oldest',
+        idxRecent: 'Recently reinforced', idxStale: 'Longest untouched',
+        idxFound: '{n} of {total}', idxUnknownDate: 'Date unknown',
+        idxExpand: 'Show full summary', idxCollapse: 'Collapse'
       }
     };
     let UI = DICT.zh;
@@ -541,6 +553,317 @@ window.__ModuleLoader__.load({
 }
 .dmx-capsl[data-disabled="true"] { opacity: .55; cursor: not-allowed; }
 .dmx-cap-note { font-size: 12px; line-height: 1.6; color: var(--ink-faint); }
+
+/* ── 记忆索引：仪表盘上的编目入口。整卡是一枚按钮，右侧把两种翻阅方式先摊开 ── */
+.dmxb-card--cat { padding: 0; overflow: hidden; }
+.dmxb-catbtn {
+  appearance: none; -webkit-appearance: none;
+  width: 100%; min-height: 92px;
+  display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center; gap: 14px;
+  padding: 14px 18px;
+  border: 0; border-radius: inherit; background: transparent;
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: background .18s cubic-bezier(.2,.8,.2,1);
+}
+.dmxb-catbtn:hover { background: color-mix(in srgb, var(--shade) 3.5%, transparent); }
+.dmxb-catbtn:focus-visible { outline: 2px solid var(--ink); outline-offset: -3px; }
+.dmxb-cat-ico {
+  width: 40px; height: 40px; flex: none; display: grid; place-items: center;
+  border-radius: 10px; border: 1px solid var(--hair-soft); background: var(--paper);
+  color: var(--ink); transition: border-color .18s, color .18s, transform .18s cubic-bezier(.2,.8,.2,1);
+}
+.dmxb-catbtn:hover .dmxb-cat-ico { border-color: var(--hair); transform: translateY(-1px); }
+.dmxb-cat-ico svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.dmxb-cat-lead { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-width: 102px; }
+.dmxb-cat-name { font-size: 13px; font-weight: 600; line-height: 1.4; color: var(--ink); letter-spacing: .01em; white-space: nowrap; }
+.dmxb-cat-count { display: inline-flex; align-items: baseline; gap: 5px; color: var(--ink-faint); font-size: 11.5px; line-height: 1.2; white-space: nowrap; }
+.dmxb-cat-count b { font-size: 28px; font-weight: 650; letter-spacing: -.04em; line-height: 1.08; color: var(--ink); font-variant-numeric: tabular-nums; }
+.dmxb-cat-peek {
+  min-width: 0; display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, .7fr);
+  gap: 22px; align-items: stretch;
+  padding-left: 18px; border-left: 1px solid var(--hair-soft);
+}
+.dmxb-cat-lane { min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 6px; }
+.dmxb-cat-lanetag { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; line-height: 1.3; font-weight: 600; color: var(--ink-dim); letter-spacing: .03em; white-space: nowrap; }
+.dmxb-cat-lanetag svg { width: 12px; height: 12px; flex: none; color: var(--ink-faint); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dmxb-cat-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 10px; min-width: 0; }
+.dmxb-cat-key { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-size: 11px; line-height: 1.55; color: var(--ink-dim); white-space: nowrap; }
+.dmxb-cat-key i { width: 5px; height: 5px; border-radius: 50%; flex: none; background: var(--mark); }
+.dmxb-cat-key b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.dmxb-cat-ruler { position: relative; display: block; height: 16px; }
+.dmxb-cat-ruler::before { content: ''; position: absolute; left: 0; right: 0; top: 8px; height: 1px; background: var(--hair); }
+.dmxb-cat-ruler i { position: absolute; top: 6px; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: var(--ink-faint); }
+.dmxb-cat-range { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 11px; line-height: 1.55; color: var(--ink-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dmxb-cat-dash { flex: 1; height: 1px; min-width: 6px; background: var(--hair-soft); position: relative; overflow: hidden; color: transparent; }
+.dmxb-cat-go { color: var(--ink-faint); opacity: .7; transition: color .18s, opacity .18s, transform .18s cubic-bezier(.2,.8,.2,1); }
+.dmxb-catbtn:hover .dmxb-cat-go { color: var(--ink); opacity: 1; transform: translateX(2px); }
+
+/* ── 记忆索引的次级页面：左侧索引签，右侧阅读流；一套壳承载分组与时间两种视图 ── */
+.dmxb-explorer {
+  position: relative; inset: auto; transform: none;
+  width: min(956px, 100%); height: min(744px, 100%); max-height: 100%;
+  display: flex; flex-direction: column; min-height: 0; overflow: hidden;
+  border: 1px solid var(--hair); border-radius: calc(var(--r) + 2px);
+  background: var(--card); color: var(--ink);
+  box-shadow: 0 28px 64px -28px rgba(0, 0, 0, .55);
+  animation: dmxb-detail-in .22s cubic-bezier(.2,.8,.2,1) both;
+  outline: none;
+}
+.dmxe-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 22px 12px; }
+.dmxe-heading { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.dmxe-title { margin: 0; font-size: 18px; line-height: 1.25; font-weight: 650; letter-spacing: -.025em; color: var(--ink); }
+.dmxe-count { font-size: 12px; line-height: 1.3; color: var(--ink-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dmxb-explorer .dmxb-x { flex: none; }
+.dmxe-bar { display: flex; align-items: center; gap: 12px; padding: 0 22px 10px; }
+/* 主视图切换：改编自 Atomic · Underline Tabs（nav/set05-13-underline-tabs，MIT）。
+   下划线先跟随移动并拉长到目标的 116%，落到新标签后回缩过冲再贴合字宽。 */
+.dmxe-tabs {
+  position: relative; display: inline-flex; align-items: center; gap: 2px; flex: none;
+  padding: 0 2px; border-bottom: 1px solid var(--hair-soft);
+}
+.dmxe-tab {
+  appearance: none; -webkit-appearance: none;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 36px; padding: 0 11px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink-dim); font: inherit; font-size: 13px; font-weight: 600;
+  line-height: 1; white-space: nowrap; cursor: pointer; transition: color .18s;
+}
+.dmxe-tab svg { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; opacity: .82; }
+.dmxe-tab:hover { color: var(--ink); }
+.dmxe-tab[aria-selected="true"] { color: var(--ink); font-weight: 650; }
+.dmxe-tab[aria-selected="true"] svg { opacity: 1; }
+.dmxe-tab:focus-visible { outline: none; box-shadow: inset 0 0 0 2px var(--ink); }
+.dmxe-ink {
+  position: absolute; left: 0; bottom: -1px; z-index: 1; height: 2px; width: 0;
+  border-radius: 1px; background: var(--ink); pointer-events: none; will-change: left, width;
+}
+.dmxe-ink.run { animation: dmxe-ink-sweep 460ms cubic-bezier(.32, 1.4, .5, 1) normal; }
+@keyframes dmxe-ink-sweep {
+  0% {
+    left: var(--from-l); width: var(--from-w);
+    animation-timing-function: cubic-bezier(.3, .7, .42, 1);
+  }
+  20% {
+    left: var(--m1-l); width: var(--m1-w);
+    animation-timing-function: cubic-bezier(.3, .8, .42, 1);
+  }
+  48% {
+    left: var(--m2-l); width: var(--m2-w);
+    animation-timing-function: cubic-bezier(.32, 1.12, .46, 1);
+  }
+  70% {
+    left: var(--wide-l); width: var(--wide-w);
+    animation-timing-function: cubic-bezier(.42, 1.18, .56, 1);
+  }
+  84% {
+    left: var(--nar-l); width: var(--nar-w);
+    animation-timing-function: cubic-bezier(.36, 1.3, .52, 1);
+  }
+  93% { left: var(--st-l); width: var(--st-w); }
+  100% { left: var(--to-l); width: var(--to-w); }
+}
+.dmxe-find { position: relative; flex: 1 1 210px; min-width: 140px; max-width: 280px; margin-left: auto; }
+.dmxe-find input {
+  width: 100%; height: 36px; padding: 0 32px 0 32px; border-radius: 8px;
+  border: 1px solid var(--hair-soft); background: var(--paper); color: var(--ink);
+  font: inherit; font-size: 12px; line-height: 1.4; outline: none;
+  transition: border-color .18s, box-shadow .18s;
+}
+.dmxe-find input::placeholder { color: var(--ink-faint); opacity: 1; }
+.dmxe-find input:focus-visible { border-color: var(--ink-dim); box-shadow: 0 0 0 1px var(--ink-dim); }
+.dmxe-find-ico { position: absolute; left: 10px; top: 50%; width: 14px; height: 14px; margin-top: -7px; color: var(--ink-faint); pointer-events: none; }
+.dmxe-find-ico svg { width: 14px; height: 14px; display: block; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dmxe-find-clear {
+  appearance: none; position: absolute; right: 4px; top: 4px; width: 28px; height: 28px;
+  display: grid; place-items: center; padding: 0; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink-faint); cursor: pointer;
+}
+.dmxe-find-clear:hover { background: var(--track); color: var(--ink); }
+.dmxe-find-clear:focus-visible { outline: 2px solid var(--ink); outline-offset: 0; }
+.dmxe-find-clear svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+.dmxe-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; padding: 0 22px 13px; }
+.dmxe-choice { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.dmxe-choice-label { font-size: 11.5px; line-height: 1.3; color: var(--ink-faint); white-space: nowrap; }
+.dmxe-seg { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 7px; border: 1px solid var(--hair-soft); background: var(--paper); }
+.dmxe-seg button {
+  appearance: none; -webkit-appearance: none;
+  height: 26px; padding: 0 9px; border: 0; border-radius: 5px;
+  background: transparent; color: var(--ink-dim); font: inherit; font-size: 12px; line-height: 1;
+  white-space: nowrap; cursor: pointer; transition: background .16s, color .16s, box-shadow .16s;
+}
+.dmxe-seg button:hover:not([aria-pressed="true"]) { color: var(--ink); background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.dmxe-seg button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--ink) 13%, var(--card)); color: var(--ink); font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 14%, transparent);
+}
+.dmxe-seg button:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.dmxe-main {
+  flex: 1 1 auto; min-height: 0;
+  display: grid; grid-template-columns: 176px minmax(0, 1fr);
+  border-top: 1px solid var(--hair-soft);
+}
+.dmxe-main.dmxe-main--empty { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.dmxe-rail {
+  min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 2px; padding: 12px 9px;
+  background: color-mix(in srgb, var(--paper) 72%, var(--card));
+  border-right: 1px solid var(--hair-soft);
+}
+.dmxe-railbtn {
+  appearance: none; -webkit-appearance: none;
+  width: 100%; min-height: 32px; display: grid; grid-template-columns: 3px minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  padding: 4px 8px; border: 0; border-radius: 6px; background: transparent;
+  color: var(--ink-dim); font: inherit; font-size: 12px; line-height: 1.35; text-align: left; cursor: pointer;
+  transition: background .16s, color .16s;
+}
+.dmxe-railbtn:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+.dmxe-railbtn[aria-current="true"] { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); font-weight: 600; }
+.dmxe-railbtn:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.dmxe-railmark { width: 3px; height: 14px; border-radius: 2px; flex: none; background: var(--mark); }
+.dmxe-rail-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dmxe-railcount { font-size: 11px; font-weight: 500; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.dmxe-pane {
+  position: relative; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  background: var(--card); outline: none;
+}
+.dmxe-pane:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.dmxe-paneinner { min-height: 100%; animation: dmxe-fade .2s cubic-bezier(.2,.8,.2,1) backwards; }
+@keyframes dmxe-fade {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+.dmxe-groups { padding: 0 12px 18px 14px; }
+/* 分组标题：多开式折叠，改编自 Atomic · Accordion（overlays/set05-10-accordion，MIT）。
+   默认全开；箭头只在收起时转向，展开用 grid-rows 0fr → 1fr，不改 DOM 高度。 */
+.dmxe-ghead {
+  position: sticky; top: 0; z-index: 2; margin: 0; background: var(--card);
+}
+.dmxe-gtoggle {
+  appearance: none; -webkit-appearance: none;
+  width: 100%; display: flex; align-items: center; gap: 8px;
+  padding: 15px 8px 10px; border: 0; border-radius: 6px; background: transparent;
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: background .16s;
+}
+.dmxe-gtoggle:hover { background: color-mix(in srgb, var(--shade) 3%, transparent); }
+.dmxe-gtoggle:hover .dmxe-gchev { color: var(--ink); }
+.dmxe-gtoggle:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.dmxe-gmark { width: 4px; height: 15px; border-radius: 2px; flex: none; background: var(--mark); }
+.dmxe-glabel { flex: none; font-size: 13px; font-weight: 650; line-height: 1.4; letter-spacing: .005em; color: var(--ink); white-space: nowrap; }
+.dmxe-gcount { flex: none; font-size: 11.5px; font-weight: 500; line-height: 1.4; color: var(--ink-faint); font-variant-numeric: tabular-nums; }
+.dmxe-gline { flex: 1; min-width: 12px; height: 1px; margin-left: 3px; background: var(--hair-soft); }
+.dmxe-gchev {
+  flex: none; width: 14px; height: 14px; color: var(--ink-faint);
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+  transition: transform .32s cubic-bezier(.34, 1.4, .64, 1), color .16s;
+}
+.dmxe-gtoggle[aria-expanded="false"] .dmxe-gchev { transform: rotate(-90deg); color: var(--ink-dim); }
+.dmxe-gpanel {
+  display: grid; grid-template-rows: 1fr;
+  transition: grid-template-rows .32s cubic-bezier(.22, 1, .36, 1);
+}
+.dmxe-gpanel[aria-hidden="true"] { grid-template-rows: 0fr; }
+.dmxe-gclip { min-height: 0; overflow: hidden; }
+.dmxe-entry {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 16px;
+  margin: 0; padding: 12px 8px 13px; border-top: 1px solid var(--hair-soft); border-radius: 6px;
+  transition: background .16s;
+}
+.dmxe-entry:first-of-type { border-top-color: transparent; }
+.dmxe-entry:hover { background: color-mix(in srgb, var(--shade) 3%, transparent); }
+.dmxe-etitle { margin: 0; font-size: 13px; font-weight: 600; line-height: 1.5; color: var(--ink); overflow-wrap: anywhere; }
+/* 长摘要：改编自 Atomic · Show More（overlays/set08-16-show-more，MIT）。
+   折叠时底部渐隐，展开后渐隐淡出、箭头翻面。 */
+.dmxe-summary { min-width: 0; margin-top: 3px; }
+.dmxe-sumtext { position: relative; }
+.dmxe-esum { margin: 0; font-size: 12px; line-height: 1.7; color: var(--ink-dim); overflow-wrap: anywhere; }
+.dmxe-esum.is-clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.dmxe-sumfade {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 18px; pointer-events: none;
+  background: linear-gradient(180deg, transparent, var(--card) 100%);
+  opacity: 1; transition: opacity .28s ease;
+}
+.dmxe-sumfade.is-off { opacity: 0; }
+.dmxe-more {
+  appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; gap: 4px;
+  margin: 3px 0 -1px -2px; padding: 2px; border: 0; border-radius: 5px; background: transparent;
+  color: var(--ink-faint); font: inherit; font-size: 11px; line-height: 1.55; text-align: left; cursor: pointer;
+  transition: color .18s;
+}
+.dmxe-more:hover { color: var(--ink); }
+.dmxe-more:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.dmxe-more[aria-expanded="true"] { color: var(--ink-dim); }
+.dmxe-more-chev {
+  width: 11px; height: 11px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+  transition: transform .32s cubic-bezier(.34, 1.56, .64, 1), color .18s;
+}
+.dmxe-more[aria-expanded="true"] .dmxe-more-chev { transform: rotate(180deg); }
+.dmxe-etags { display: flex; flex-wrap: wrap; gap: 2px 9px; margin-top: 7px; color: var(--ink-faint); font-size: 11px; line-height: 1.55; }
+.dmxe-etag { overflow-wrap: anywhere; }
+.dmxe-etag::before { content: '#'; opacity: .6; margin-right: 1px; }
+.dmxe-eside { display: flex; flex-direction: column; align-items: flex-end; justify-content: flex-start; gap: 6px; min-width: 86px; flex: none; padding-top: 1px; }
+.dmxe-eside .dmxb-badge { padding: 1px 7px; font-size: 11px; line-height: 1.55; }
+.dmxe-emeta { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; color: var(--ink-faint); font-size: 11px; line-height: 1.45; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dmxe-erep { white-space: nowrap; }
+.dmxe-event { display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: stretch; padding: 0 8px; }
+.dmxe-edate { display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding-top: 13px; padding-right: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dmxe-edate b { font-size: 20px; font-weight: 650; line-height: 1.05; letter-spacing: -.035em; color: var(--ink); }
+.dmxe-edate span { font-size: 10.5px; line-height: 1.4; color: var(--ink-faint); letter-spacing: .02em; }
+.dmxe-ebody { position: relative; min-width: 0; padding-left: 22px; border-left: 1px solid var(--hair); }
+.dmxe-enode { position: absolute; left: -4px; top: 19px; width: 7px; height: 7px; border-radius: 50%; background: var(--mark); box-shadow: 0 0 0 2px var(--card); }
+.dmxe-entry--tl { margin: 0; padding: 12px 8px 13px 0; border-top: 1px solid var(--hair-soft); border-radius: 0; }
+.dmxe-entry--tl:hover { background: color-mix(in srgb, var(--shade) 2.5%, transparent); }
+.dmxe-entry--tl:first-of-type { border-top-color: var(--hair-soft); }
+.dmxe-empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; min-height: 300px; padding: 32px 20px; text-align: center; color: var(--ink-dim); font-size: 12px; line-height: 1.6; }
+.dmxe-empty-ico { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 10px; border: 1px solid var(--hair-soft); background: var(--paper); color: var(--ink-faint); }
+.dmxe-empty-ico svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.dmxe-empty .dmxb-btn { min-height: 30px; }
+
+@container (max-width: 760px) {
+  .dmxb-catbtn { grid-template-columns: auto minmax(0, 1fr) auto; row-gap: 12px; }
+  .dmxb-cat-ico { grid-column: 1; grid-row: 1; }
+  .dmxb-cat-lead { grid-column: 2; grid-row: 1; }
+  .dmxb-cat-go { grid-column: 3; grid-row: 1; }
+  .dmxb-cat-peek {
+    grid-column: 1 / -1; grid-row: 2;
+    padding-left: 0; padding-top: 11px; border-left: 0; border-top: 1px solid var(--hair-soft);
+  }
+}
+@container (max-width: 720px) {
+  .dmxe-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .dmxe-rail {
+    flex-direction: row; align-items: center; overflow-x: auto; overflow-y: hidden;
+    gap: 4px; padding: 7px 12px; border-right: 0; border-bottom: 1px solid var(--hair-soft);
+  }
+  .dmxe-railbtn { width: auto; flex: none; grid-template-columns: 3px auto auto; min-height: 30px; padding: 4px 9px; }
+  .dmxe-rail-label { overflow: visible; text-overflow: clip; }
+  .dmxe-groups { padding: 0 8px 18px 12px; }
+}
+@container (max-width: 600px) {
+  .dmxe-top { padding: 14px 16px 10px; }
+  .dmxe-bar { padding: 0 16px 9px; flex-wrap: wrap; gap: 8px; }
+  .dmxe-find { flex: 1 1 100%; max-width: none; order: 3; }
+  .dmxe-tools { padding: 0 16px 11px; gap: 7px 12px; }
+  .dmxe-title { font-size: 17px; }
+  .dmxb-catbtn { padding: 13px 14px; gap: 12px; }
+  .dmxb-cat-peek { gap: 16px; }
+  .dmxb-cat-count b { font-size: 25px; }
+  .dmxe-entry { grid-template-columns: minmax(0, 1fr); gap: 7px; }
+  .dmxe-eside { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 7px 10px; min-width: 0; padding-top: 0; }
+  .dmxe-emeta { flex-direction: row; align-items: center; gap: 2px 8px; }
+  .dmxe-event { grid-template-columns: 38px minmax(0, 1fr); }
+  .dmxe-edate { padding-right: 8px; }
+  .dmxe-edate b { font-size: 18px; }
+  .dmxe-ebody { padding-left: 16px; }
+}
+@container (max-width: 440px) {
+  .dmxb-cat-peek { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .dmxb-cat-keys { gap: 2px 9px; }
+  .dmxe-choice { flex-wrap: wrap; gap: 4px 8px; }
+  .dmxe-seg button { padding: 0 8px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .dmx *, .dmx *::before, .dmx *::after { transition: none !important; animation: none !important; }
@@ -3904,6 +4227,534 @@ window.__ModuleLoader__.load({
       ]);
     }
 
+    /**
+     * 记忆摘要：默认最多两行。只有真的被裁掉时才出现渐隐与「展开全文」，
+     * 这样导入的旧日志式长摘要不会把索引页撑成一篇篇长文，想读完也能就地展开。
+     * 交互与渐隐改编自 Atomic · Show More（overlays/set08-16-show-more，MIT）。
+     */
+    function MemorySummary({ text }) {
+      const [expanded, setExpanded] = useState(false);
+      const [clipped, setClipped] = useState(false);
+      const ref = useRef(null);
+      useEffect(() => {
+        const node = ref.current;
+        if (!node) return undefined;
+        const measure = () => { if (!expanded) setClipped(node.scrollHeight > node.clientHeight + 1); };
+        measure();
+        if (typeof ResizeObserver === 'function') {
+          const observer = new ResizeObserver(measure);
+          observer.observe(node);
+          return () => observer.disconnect();
+        }
+        window.addEventListener('resize', measure);
+        return () => window.removeEventListener('resize', measure);
+      }, [text, expanded]);
+      return h('div', { className: 'dmxe-summary' }, [
+        h('div', { key: 'body', className: 'dmxe-sumtext' }, [
+          h('p', { key: 'text', ref, className: 'dmxe-esum' + (expanded ? '' : ' is-clamp') }, text),
+          clipped
+            ? h('span', { key: 'fade', className: 'dmxe-sumfade' + (expanded ? ' is-off' : ''), 'aria-hidden': 'true' })
+            : null
+        ]),
+        clipped
+          ? h('button', {
+              key: 'toggle', type: 'button', className: 'dmxe-more', 'aria-expanded': expanded ? 'true' : 'false',
+              onClick: () => setExpanded(value => !value)
+            }, [
+              h('span', { key: 'label' }, expanded ? t('idxCollapse') : t('idxExpand')),
+              h('svg', { key: 'chev', className: 'dmxe-more-chev', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+                h('path', { d: 'M4 6.5 8 10.5 12 6.5' }))
+            ])
+          : null
+      ]);
+    }
+
+    /**
+     * 记忆索引的次级页面：把整库记忆摊成一间可翻阅的索引室。
+     *
+     * 两种看法共用同一份排序后的列表：
+     *   - 分组：按星图同源的五个语义类别，或按仪表盘徽标的状态互斥分组；
+     *   - 时间：按所选时间字段排成一条纵轴，月份是自然的章节。
+     * 四种排序都基于时间（最新创建 / 最早创建 / 最近强化 / 最久未强化），
+     * 所以无论哪种看法，先后顺序都有真实的日期依据；日期缺省时落到列表末尾。
+     */
+    function MemoryExplorer(props) {
+      const entries = Array.isArray(props.entries) ? props.entries : [];
+      const [view, setView] = useState(props.initialView === 'time' ? 'time' : 'group');
+      const [groupBy, setGroupBy] = useState('category');
+      const [sort, setSort] = useState('newest');
+      const [query, setQuery] = useState('');
+      const [activeGroup, setActiveGroup] = useState('');
+      // 折叠状态跟「视图 + 分组方式 + 关键词」走：换一套分组或改搜索自然全部展开，排序变化则保留折叠。
+      const [collapsed, setCollapsed] = useState({ sig: '', keys: {} });
+      const paneRef = useRef(null);
+      const searchRef = useRef(null);
+      const groupRefs = useRef(new Map());
+      const tabListRef = useRef(null);
+      const tabRefs = useRef({});
+      const inkRef = useRef(null);
+      const inkTimer = useRef(0);
+      const prevTabRef = useRef(null);
+      const needle = query.trim().toLowerCase();
+      const collapseSig = view + '|' + (view === 'group' ? groupBy : 'month') + '|' + needle;
+      const collapsedKeys = collapsed.sig === collapseSig ? collapsed.keys : {};
+
+      const parseMs = value => {
+        if (typeof value !== 'string' || value === '') return null;
+        const ms = Date.parse(value);
+        return Number.isFinite(ms) ? ms : null;
+      };
+      // 「最近强化 / 最久未强化」看的是最近一次有效活动：强化过取强化时间，从未强化则取创建时间。
+      const memoryMs = (entry, mode) => {
+        if (mode === 'recent' || mode === 'stale') {
+          const reinforced = parseMs(entry.lastReinforcedAt);
+          return reinforced !== null ? reinforced : parseMs(entry.createdAt);
+        }
+        return parseMs(entry.createdAt);
+      };
+      const isoOf = ms => (ms === null ? '' : new Date(ms).toISOString());
+      const zh = UI !== DICT.en;
+      const monthFmt = useMemo(() => {
+        try { return new Intl.DateTimeFormat(zh ? 'zh-CN' : 'en-US', { year: 'numeric', month: 'long' }); }
+        catch (error) { return null; }
+      }, [zh]);
+
+      const sorted = useMemo(() => {
+        const list = entries.filter(entry => {
+          if (!needle) return true;
+          return [entry.topic, entry.summary, ...(entry.tags || [])].join(' ').toLowerCase().includes(needle);
+        });
+        const asc = sort === 'oldest' || sort === 'stale';
+        return list.sort((a, b) => {
+          const av = memoryMs(a, sort);
+          const bv = memoryMs(b, sort);
+          if (av === null && bv !== null) return 1;
+          if (bv === null && av !== null) return -1;
+          if (av !== bv) return asc ? av - bv : bv - av;
+          return String(a.topic).localeCompare(String(b.topic), zh ? 'zh-Hans-CN' : 'en') || String(a.id).localeCompare(String(b.id));
+        });
+      }, [entries, needle, sort, zh]);
+
+      const groups = useMemo(() => {
+        if (view === 'time') {
+          const buckets = new Map();
+          for (const entry of sorted) {
+            const ms = memoryMs(entry, sort);
+            let key = 'unknown';
+            let label = t('idxUnknownDate');
+            const color = 'var(--live)';
+            if (ms !== null) {
+              const date = new Date(ms);
+              key = 'month:' + date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0');
+              label = monthFmt ? monthFmt.format(date) : (date.getFullYear() + '-' + String(date.getMonth() + 1).padStart(2, '0'));
+            }
+            let group = buckets.get(key);
+            if (!group) { group = { key, label, color, order: buckets.size, items: [] }; buckets.set(key, group); }
+            group.items.push(entry);
+          }
+          return Array.from(buckets.values());
+        }
+        const buckets = new Map();
+        if (groupBy === 'status') {
+          const states = [
+            { key: 'pinned', label: t('bentoPinned'), color: 'var(--warn)' },
+            { key: 'reinforced', label: t('stOk'), color: 'var(--ok)' },
+            { key: 'hot', label: t('bentoHot'), color: 'var(--live)' },
+            { key: 'cold', label: t('bentoFaded'), color: 'var(--cold)' }
+          ];
+          for (const entry of sorted) {
+            const stateKey = entry.pin === true ? 'pinned'
+              : (entry.rep || 0) > 0 ? 'reinforced'
+                : entry.zone === 'faded' ? 'cold' : 'hot';
+            const index = states.findIndex(item => item.key === stateKey);
+            const state = states[index];
+            if (!buckets.has(stateKey)) {
+              buckets.set(stateKey, { key: 'state:' + stateKey, label: state.label, color: state.color, order: index, items: [] });
+            }
+            buckets.get(stateKey).items.push(entry);
+          }
+        }
+        else {
+          for (const entry of sorted) {
+            const category = categoryOf(entry);
+            if (!buckets.has(category.key)) {
+              buckets.set(category.key, {
+                key: 'category:' + category.key,
+                label: t(category.labelKey),
+                color: category.color,
+                order: CATEGORIES.findIndex(item => item.key === category.key),
+                items: []
+              });
+            }
+            buckets.get(category.key).items.push(entry);
+          }
+        }
+        return Array.from(buckets.values()).sort((a, b) => b.items.length - a.items.length || a.order - b.order);
+      }, [sorted, view, groupBy, sort, monthFmt]);
+
+      const activeKey = groups.some(group => group.key === activeGroup) ? activeGroup : (groups[0] ? groups[0].key : '');
+
+      useEffect(() => {
+        setActiveGroup('');
+        if (paneRef.current) paneRef.current.scrollTop = 0;
+      }, [view, groupBy, sort, needle]);
+
+      /* 下划线几何全部由测量驱动：先跟随移动并拉长到目标 116%，落到新标签后回缩再贴合。
+         改编自 Atomic · Underline Tabs（MIT）；减弱动态效果时直接落位。 */
+      useEffect(() => {
+        const list = tabListRef.current;
+        const ink = inkRef.current;
+        const node = tabRefs.current[view];
+        if (!list || !ink || !node) return undefined;
+        // 用布局盒而不是 getBoundingClientRect：弹层入场还有 0.985→1 的缩放，几何不能被父级 transform 带偏。
+        const to = { left: node.offsetLeft, width: node.offsetWidth };
+        const settle = () => {
+          clearTimeout(inkTimer.current);
+          ink.classList.remove('run');
+          ink.style.left = to.left + 'px';
+          ink.style.width = to.width + 'px';
+        };
+        const before = prevTabRef.current;
+        prevTabRef.current = view;
+        if (!(to.width > 0) || before === null || before === view) { settle(); return undefined; }
+        let reduce = false;
+        try { reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+        catch (error) { reduce = false; }
+        if (reduce) { settle(); return undefined; }
+        // 动画途中改选：从下划线当前被拉长的可视框接着走，不跳回旧目标。
+        const computed = window.getComputedStyle(ink);
+        const from = { left: parseFloat(computed.left) || ink.offsetLeft, width: parseFloat(computed.width) || ink.offsetWidth };
+        if (!(from.width > 0)) { settle(); return undefined; }
+        const c0 = from.left + from.width / 2;
+        const c1 = to.left + to.width / 2;
+        const at = (t, width) => {
+          const c = c0 + (c1 - c0) * t;
+          return { left: c - width / 2, width };
+        };
+        const m1 = at(0.34, to.width * 0.9);
+        const m2 = at(0.82, to.width * 1.15);
+        const wideW = to.width * 1.16;
+        const wideL = to.left - (wideW - to.width) / 2;
+        const narW = to.width * 0.972;
+        const narL = to.left + (to.width - narW) / 2;
+        const stW = to.width * 1.006;
+        const stL = to.left + (to.width - stW) / 2;
+        clearTimeout(inkTimer.current);
+        ink.classList.remove('run');
+        ink.style.left = to.left + 'px';
+        ink.style.width = to.width + 'px';
+        const set = (name, value) => ink.style.setProperty(name, value);
+        set('--from-l', from.left + 'px'); set('--from-w', from.width + 'px');
+        set('--m1-l', m1.left + 'px'); set('--m1-w', m1.width + 'px');
+        set('--m2-l', m2.left + 'px'); set('--m2-w', m2.width + 'px');
+        set('--wide-l', wideL + 'px'); set('--wide-w', wideW + 'px');
+        set('--nar-l', narL + 'px'); set('--nar-w', narW + 'px');
+        set('--st-l', stL + 'px'); set('--st-w', stW + 'px');
+        set('--to-l', to.left + 'px'); set('--to-w', to.width + 'px');
+        void ink.offsetWidth;
+        ink.classList.add('run');
+        inkTimer.current = setTimeout(() => ink.classList.remove('run'), 580);
+        return undefined;
+      }, [view]);
+
+      useEffect(() => {
+        const onResize = () => {
+          const list = tabListRef.current;
+          const ink = inkRef.current;
+          const node = tabRefs.current[view];
+          if (!list || !ink || !node) return;
+          clearTimeout(inkTimer.current);
+          ink.classList.remove('run');
+          ink.style.left = node.offsetLeft + 'px';
+          ink.style.width = node.offsetWidth + 'px';
+        };
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+      }, [view]);
+
+      useEffect(() => () => clearTimeout(inkTimer.current), []);
+
+      const toggleGroup = key => {
+        setActiveGroup(key);
+        setCollapsed(prev => {
+          const keys = prev.sig === collapseSig ? { ...prev.keys } : {};
+          if (keys[key]) delete keys[key];
+          else keys[key] = true;
+          return { sig: collapseSig, keys };
+        });
+      };
+
+      const jumpTo = key => {
+        const wasCollapsed = !!collapsedKeys[key];
+        if (wasCollapsed) {
+          setCollapsed(prev => {
+            if (prev.sig !== collapseSig || !prev.keys[key]) return prev;
+            const keys = { ...prev.keys };
+            delete keys[key];
+            return { sig: collapseSig, keys };
+          });
+        }
+        setActiveGroup(key);
+        const reveal = () => {
+          const pane = paneRef.current;
+          const node = groupRefs.current.get(key);
+          if (!pane || !node) return;
+          const top = Math.max(0, node.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop);
+          let reduce = false;
+          try { reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); }
+          catch (error) { reduce = false; }
+          if (typeof pane.scrollTo === 'function') pane.scrollTo({ top, behavior: reduce ? 'auto' : 'smooth' });
+          else pane.scrollTop = top;
+        };
+        if (!wasCollapsed) { reveal(); return; }
+        // 等折叠态提交、DOM 重新量好高度后再滚动；否则落点还是收起前的位置。
+        const raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame : callback => setTimeout(callback, 16);
+        raf(() => raf(reveal));
+      };
+
+      const onPaneScroll = () => {
+        const pane = paneRef.current;
+        if (!pane || groups.length === 0) return;
+        const top = pane.getBoundingClientRect().top;
+        let current = groups[0].key;
+        for (const group of groups) {
+          const node = groupRefs.current.get(group.key);
+          if (!node) continue;
+          if (node.getBoundingClientRect().top - top <= 30) current = group.key;
+          else break;
+        }
+        if (pane.scrollHeight - pane.clientHeight - pane.scrollTop <= 2) current = groups[groups.length - 1].key;
+        setActiveGroup(prev => (prev === current ? prev : current));
+      };
+
+      const glyph = (name, className) => {
+        const paths = {
+          group: 'M4 6h5v5H4zM11 6h9v5h-9zM4 13h5v5H4zM11 13h9v5h-9z',
+          time: 'M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0',
+          search: 'M11 19a8 8 0 1 1 0-16 8 8 0 0 1 0 16zM21 21l-4.35-4.35',
+          close: 'M6 6l12 12M18 6L6 18'
+        };
+        return h('svg', { className, viewBox: '0 0 24 24', 'aria-hidden': 'true' }, h('path', { d: paths[name] }));
+      };
+      const badgeFor = entry => {
+        if (entry.pin) return h('span', { className: 'dmxb-badge dmxb-badge--warn' }, [h('i', { key: 'd' }), t('bentoPinned')]);
+        if ((entry.rep || 0) > 0) return h('span', { className: 'dmxb-badge dmxb-badge--ok' }, [h('i', { key: 'd' }), t('stOk')]);
+        if (entry.zone === 'faded') return h('span', { className: 'dmxb-badge dmxb-badge--cold' }, [h('i', { key: 'd' }), t('stCold')]);
+        return h('span', { className: 'dmxb-badge dmxb-badge--live' }, [h('i', { key: 'd' }), t('stLive')]);
+      };
+      const renderEntry = (entry, timeline) => {
+        const ms = memoryMs(entry, sort);
+        const iso = isoOf(ms);
+        const tags = Array.isArray(entry.tags) && entry.tags.length > 0
+          ? h('div', { key: 'tags', className: 'dmxe-etags' },
+              entry.tags.map((tag, index) => h('span', { key: tag + '#' + index, className: 'dmxe-etag' }, tag)))
+          : null;
+        const rep = (entry.rep || 0) > 0
+          ? h('span', { key: 'rep', className: 'dmxe-erep' }, `${t('reinforced')} ${entry.rep}`)
+          : null;
+        const meta = timeline
+          ? (rep ? h('span', { key: 'meta', className: 'dmxe-emeta' }, rep) : null)
+          : h('span', { key: 'meta', className: 'dmxe-emeta' }, [
+              iso
+                ? h('time', { key: 'date', dateTime: iso }, formatDay(iso))
+                : h('span', { key: 'date' }, '—'),
+              rep
+            ]);
+        return h('article', { key: entry.id, className: 'dmxe-entry' + (timeline ? ' dmxe-entry--tl' : '') }, [
+          h('div', { key: 'main', className: 'dmxe-emain' }, [
+            h('h5', { key: 'title', className: 'dmxe-etitle' }, entry.topic),
+            h(MemorySummary, { key: 'summary', text: entry.summary || t('noSummary') }),
+            tags
+          ]),
+          h('div', { key: 'side', className: 'dmxe-eside' }, [badgeFor(entry), meta])
+        ]);
+      };
+      const renderEvent = entry => {
+        const ms = memoryMs(entry, sort);
+        const iso = isoOf(ms);
+        const day = ms === null ? '—' : String(new Date(ms).getDate()).padStart(2, '0');
+        const clock = ms === null ? '—' : formatClock(iso);
+        return h('div', { key: entry.id, className: 'dmxe-event' }, [
+          h('time', {
+            key: 'when', className: 'dmxe-edate', dateTime: iso || undefined,
+            'aria-label': ms === null ? t('idxUnknownDate') : `${formatDay(iso)} ${clock}`
+          }, [
+            h('b', { key: 'day' }, day),
+            h('span', { key: 'clock' }, clock)
+          ]),
+          h('div', { key: 'body', className: 'dmxe-ebody' }, [
+            h('span', { key: 'node', className: 'dmxe-enode', 'aria-hidden': 'true' }),
+            renderEntry(entry, true)
+          ])
+        ]);
+      };
+      const renderGroup = group => {
+        const domId = 'dmxe-g-' + group.key.replace(/[^a-zA-Z0-9_-]/g, '-');
+        const panelId = domId + '-panel';
+        const closed = !!collapsedKeys[group.key];
+        return h('section', {
+          key: group.key, className: 'dmxe-group' + (closed ? ' is-collapsed' : ''), style: { '--mark': group.color }, 'aria-labelledby': domId,
+          ref: node => {
+            if (node) groupRefs.current.set(group.key, node);
+            else groupRefs.current.delete(group.key);
+          }
+        }, [
+          h('header', { key: 'head', className: 'dmxe-ghead' }, [
+            h('button', {
+              key: 'toggle', id: domId, type: 'button', className: 'dmxe-gtoggle',
+              'aria-expanded': closed ? 'false' : 'true', 'aria-controls': panelId,
+              onClick: () => toggleGroup(group.key)
+            }, [
+              h('span', { key: 'mark', className: 'dmxe-gmark', 'aria-hidden': 'true' }),
+              h('span', { key: 'label', className: 'dmxe-glabel' }, group.label),
+              h('span', { key: 'count', className: 'dmxe-gcount' }, String(group.items.length)),
+              h('span', { key: 'line', className: 'dmxe-gline', 'aria-hidden': 'true' }),
+              h('svg', { key: 'chev', className: 'dmxe-gchev', viewBox: '0 0 16 16', 'aria-hidden': 'true' },
+                h('path', { d: 'M4 6.5 8 10.5 12 6.5' }))
+            ])
+          ]),
+          h('div', {
+            key: 'panel', id: panelId, className: 'dmxe-gpanel', role: 'region', 'aria-labelledby': domId,
+            'aria-hidden': closed ? 'true' : undefined, inert: closed ? '' : undefined
+          }, h('div', { key: 'clip', className: 'dmxe-gclip' }, h('div', { key: 'inner', className: 'dmxe-ginner' },
+            view === 'time' ? group.items.map(renderEvent) : group.items.map(entry => renderEntry(entry, false)))))
+        ]);
+      };
+
+      const countText = needle
+        ? t('idxFound').replace('{n}', String(sorted.length)).replace('{total}', String(entries.length))
+        : `${entries.length} ${t('memoryUnit')}`;
+      const order = ['group', 'time'];
+      const onTabKeyDown = (event, index) => {
+        let next = index;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = (index + 1) % order.length;
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = (index - 1 + order.length) % order.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = order.length - 1;
+        else return;
+        event.preventDefault();
+        const nextView = order[next];
+        setView(nextView);
+        const target = document.getElementById('dmxe-tab-' + nextView);
+        if (target && typeof target.focus === 'function') target.focus();
+      };
+      const tab = (key, label, index) => h('button', {
+        key, id: 'dmxe-tab-' + key, type: 'button', role: 'tab', className: 'dmxe-tab',
+        ref: node => { if (node) tabRefs.current[key] = node; else delete tabRefs.current[key]; },
+        'aria-selected': view === key ? 'true' : 'false', 'aria-controls': 'dmxe-pane',
+        tabIndex: view === key ? 0 : -1,
+        onClick: () => setView(key),
+        onKeyDown: event => onTabKeyDown(event, index)
+      }, [glyph(key === 'group' ? 'group' : 'time'), h('span', { key: 'label' }, label)]);
+      const groupOptions = [['category', t('idxByCategory')], ['status', t('idxByState')]];
+      const sortOptions = [['newest', t('idxNewest')], ['oldest', t('idxOldest')], ['recent', t('idxRecent')], ['stale', t('idxStale')]];
+
+      const tools = [];
+      if (view === 'group') {
+        tools.push(h('div', { key: 'groupby', className: 'dmxe-choice', role: 'group', 'aria-label': t('idxGroupBy') }, [
+          h('span', { key: 'label', className: 'dmxe-choice-label', 'aria-hidden': 'true' }, t('idxGroupBy')),
+          h('div', { key: 'seg', className: 'dmxe-seg' }, groupOptions.map(([key, label]) => h('button', {
+            key, type: 'button', 'aria-pressed': groupBy === key ? 'true' : 'false', onClick: () => setGroupBy(key)
+          }, label)))
+        ]));
+      }
+      tools.push(h('div', { key: 'sortby', className: 'dmxe-choice', role: 'group', 'aria-label': t('idxSort') }, [
+        h('span', { key: 'label', className: 'dmxe-choice-label', 'aria-hidden': 'true' }, t('idxSort')),
+        h('div', { key: 'seg', className: 'dmxe-seg' }, sortOptions.map(([key, label]) => h('button', {
+          key, type: 'button', 'aria-pressed': sort === key ? 'true' : 'false', onClick: () => setSort(key)
+        }, label)))
+      ]));
+
+      const empty = h('div', { key: 'empty', className: 'dmxe-empty', role: 'status' }, [
+        h('span', { key: 'ico', className: 'dmxe-empty-ico', 'aria-hidden': 'true' }, glyph('search')),
+        h('span', { key: 'copy' }, entries.length === 0 ? t('bentoNoMemories') : t('bentoNoMatch')),
+        entries.length > 0 && query
+          ? h('button', {
+              key: 'clear', type: 'button', className: 'dmxb-btn',
+              onClick: () => { setQuery(''); if (searchRef.current) searchRef.current.focus(); }
+            }, t('clearSearch'))
+          : null
+      ]);
+      const groupsNode = groups.length === 0 ? empty : h('div', {
+        key: view + ':' + (view === 'group' ? groupBy : 'month'), className: 'dmxe-groups'
+      }, groups.map(renderGroup));
+
+      return h('div', {
+        key: 'explorer-scrim', className: 'dmxb-scrim dmxb-scrim--center',
+        onClick: () => { if (props.onClose) props.onClose(); }
+      }, h('aside', {
+        id: 'dmxe-dialog', className: 'dmxb-explorer', role: 'dialog', 'aria-modal': 'true',
+        'aria-labelledby': 'dmxe-title', ref: props.dialogRef, tabIndex: -1,
+        onClick: event => event.stopPropagation()
+      }, [
+        h('header', { key: 'top', className: 'dmxe-top' }, [
+          h('div', { key: 'heading', className: 'dmxe-heading' }, [
+            h('h3', { key: 'title', id: 'dmxe-title', className: 'dmxe-title' }, t('bentoIndex')),
+            h('span', { key: 'count', className: 'dmxe-count', role: 'status', 'aria-live': 'polite' }, countText)
+          ]),
+          h('button', {
+            key: 'close', type: 'button', className: 'dmxb-x', 'aria-label': t('close'),
+            onClick: () => { if (props.onClose) props.onClose(); }
+          }, '\u00d7')
+        ]),
+        h('div', { key: 'bar', className: 'dmxe-bar' }, [
+          h('div', { key: 'tabs', ref: tabListRef, className: 'dmxe-tabs', role: 'tablist', 'aria-label': t('idxViews') }, [
+            tab('group', t('idxGroup'), 0),
+            tab('time', t('idxTimeline'), 1),
+            h('span', { key: 'ink', ref: inkRef, className: 'dmxe-ink', 'aria-hidden': 'true' })
+          ]),
+          h('div', { key: 'find', className: 'dmxe-find' }, [
+            h('span', { key: 'ico', className: 'dmxe-find-ico', 'aria-hidden': 'true' }, glyph('search')),
+            h('input', {
+              key: 'input', ref: searchRef, type: 'text', value: query, autoComplete: 'off', spellCheck: false,
+              placeholder: t('bentoIndexCap'), 'aria-label': t('bentoSearch'),
+              onChange: event => setQuery(event.target.value),
+              onKeyDown: event => {
+                const native = event.nativeEvent;
+                // 输入法候选期间按 Esc 只是取消组字，不能顺带清空搜索或把整层关掉。
+                if (event.key === 'Escape' && native && (native.isComposing || native.keyCode === 229)) {
+                  event.stopPropagation();
+                  return;
+                }
+                if (event.key === 'Escape' && query) {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setQuery('');
+                }
+              }
+            }),
+            query
+              ? h('button', {
+                  key: 'clear', type: 'button', className: 'dmxe-find-clear', 'aria-label': t('clearSearch'), title: t('clearSearch'),
+                  onClick: () => { setQuery(''); if (searchRef.current) searchRef.current.focus(); }
+                }, glyph('close'))
+              : null
+          ])
+        ]),
+        h('div', { key: 'tools', className: 'dmxe-tools' }, tools),
+        h('div', { key: 'main', className: 'dmxe-main' + (groups.length === 0 ? ' dmxe-main--empty' : '') }, [
+          groups.length > 0 ? h('nav', {
+            key: 'rail', className: 'dmxe-rail',
+            'aria-label': view === 'time' ? t('idxTimeline') : t('idxGroup')
+          }, groups.map(group => h('button', {
+            key: group.key, type: 'button', className: 'dmxe-railbtn', style: { '--mark': group.color },
+            'aria-current': activeKey === group.key ? 'true' : undefined,
+            'aria-label': `${group.label} ${group.items.length} ${t('memoryUnit')}`,
+            onClick: () => jumpTo(group.key)
+          }, [
+            h('span', { key: 'mark', className: 'dmxe-railmark', 'aria-hidden': 'true' }),
+            h('span', { key: 'label', className: 'dmxe-rail-label' }, group.label),
+            h('span', { key: 'count', className: 'dmxe-railcount' }, String(group.items.length))
+          ]))) : null,
+          h('div', {
+            key: 'pane', id: 'dmxe-pane', ref: paneRef, className: 'dmxe-pane',
+            role: 'tabpanel', tabIndex: 0, 'aria-labelledby': view === 'time' ? 'dmxe-tab-time' : 'dmxe-tab-group',
+            onScroll: onPaneScroll
+          }, h('div', { key: 'inner', className: 'dmxe-paneinner' }, groupsNode))
+        ])
+      ]));
+    }
+
     function BentoView(props) {
       const theme = normalizeTheme(props.theme);
       const cfg = props.cfg;
@@ -3927,6 +4778,8 @@ window.__ModuleLoader__.load({
       const [selectedId, setSelectedId] = useState('');
       // 卡片箭头打开的次级页面：total / pin / week / tags / store
       const [drill, setDrill] = useState('');
+      // 记忆索引的次级页面：'' 关闭；'group' / 'time' 是从入口直接选的看法。
+      const [browseMode, setBrowseMode] = useState('');
       // 搜索框按 Base Typeahead 的思路做：纯 combobox 引擎 + 自己画外框。
       // 打开/关闭、当前高亮项各自独立，输入框本身只管取值。
       const [taOpen, setTaOpen] = useState(false);
@@ -4048,18 +4901,46 @@ window.__ModuleLoader__.load({
           const bt = Date.parse(a.lastReinforcedAt || a.createdAt || '') || 0;
           return at - bt;
         }).slice(0, 2);
+        // 索引入口的预览：类别分布与创建时间落点，用真实记忆算出来，不另画装饰图。
+        const categoryCounts = new Map();
+        const createdStamps = [];
+        entries.forEach(entry => {
+          const category = categoryOf(entry);
+          categoryCounts.set(category.key, (categoryCounts.get(category.key) || 0) + 1);
+          const at = Date.parse(entry.createdAt || '');
+          if (Number.isFinite(at)) createdStamps.push(at);
+        });
+        const categoryStats = CATEGORIES.map((category, index) => ({
+          key: category.key, label: t(category.labelKey), color: category.color,
+          count: categoryCounts.get(category.key) || 0, order: index
+        })).filter(category => category.count > 0)
+          .sort((a, b) => b.count - a.count || a.order - b.order);
+        createdStamps.sort((a, b) => a - b);
+        const timeDots = [];
+        if (createdStamps.length > 0) {
+          const first = createdStamps[0];
+          const last = createdStamps[createdStamps.length - 1];
+          const span = last - first;
+          const dotCount = Math.min(28, createdStamps.length);
+          for (let i = 0; i < dotCount; i += 1) {
+            const at = createdStamps[dotCount === 1 ? 0 : Math.round((i * (createdStamps.length - 1)) / (dotCount - 1))];
+            timeDots.push(span > 0 ? ((at - first) / span) * 100 : 50);
+          }
+        }
         return {
           tagCount, topTags, tagMax, strengthBuckets, repTotal, avgRep,
-          days, dayMax, weekTotal, weekAvg, reinforced, pinnedRecent
+          days, dayMax, weekTotal, weekAvg, reinforced, pinnedRecent,
+          categoryStats, timeDots, createdFirst: createdStamps.length ? createdStamps[0] : null, createdLast: createdStamps.length ? createdStamps[createdStamps.length - 1] : null
         };
       }, [entries, rows]);
       const {
         tagCount, topTags, tagMax, strengthBuckets, avgRep,
-        days, dayMax, weekTotal, weekAvg, reinforced, pinnedRecent
+        days, dayMax, weekTotal, weekAvg, reinforced, pinnedRecent,
+        categoryStats, timeDots, createdFirst, createdLast
       } = agg;
 
       const inbox = Array.isArray(data.inbox) ? data.inbox : [];
-      const modalKind = drill !== '' ? 'drill' : props.showSettings === true ? 'settings' : (props.showInbox === true && inbox.length > 0 ? 'inbox' : '');
+      const modalKind = browseMode !== '' ? 'browse' : drill !== '' ? 'drill' : props.showSettings === true ? 'settings' : (props.showInbox === true && inbox.length > 0 ? 'inbox' : '');
       useEffect(() => {
         if (modalKind === '') return undefined;
         const previous = document.activeElement;
@@ -4074,7 +4955,8 @@ window.__ModuleLoader__.load({
         const onKey = event => {
           if (event.key === 'Escape') {
             event.preventDefault();
-            if (modalKind === 'drill') setDrill('');
+            if (modalKind === 'browse') setBrowseMode('');
+            else if (modalKind === 'drill') setDrill('');
             else if (modalKind === 'settings') { if (props.onCloseSettings) props.onCloseSettings(); }
             else if (props.onCloseInbox) props.onCloseInbox();
             return;
@@ -4336,6 +5218,9 @@ window.__ModuleLoader__.load({
           h('p', { key: 's', className: 'dmxb-detail-sub' }, drillView.sub),
           h('div', { key: 'b', className: 'dmxb-detail-body' }, drillView.body)
         ]));
+      const explorerPanel = browseMode === '' ? null : h(MemoryExplorer, {
+        entries, initialView: browseMode, dialogRef: modalRef, onClose: () => setBrowseMode('')
+      });
 
 
       /* 卡片头 = 次级页面入口。aria-expanded 跟着展开态走；
@@ -4582,6 +5467,65 @@ window.__ModuleLoader__.load({
               h('span', { key: 'm' }, t('calMore'))
             ])
           ]),
+          card('cat', 'dmxb-card--full dmxb-card--cat', [
+            h('button', {
+              key: 'open', type: 'button', className: 'dmxb-catbtn',
+              'aria-label': `${t('bentoIndex')} ${entries.length} ${t('memoryUnit')}`,
+              onClick: () => {
+                if (props.onCloseInbox) props.onCloseInbox();
+                setDrill('');
+                setBrowseMode('group');
+              }
+            }, [
+              h('span', { key: 'ico', className: 'dmxb-cat-ico', 'aria-hidden': 'true' },
+                h('svg', { viewBox: '0 0 24 24' }, [
+                  h('rect', { key: 'back', x: '7', y: '3', width: '13', height: '15', rx: '2.2' }),
+                  h('rect', { key: 'front', x: '4', y: '6', width: '13', height: '15', rx: '2.2' }),
+                  h('path', { key: 'l1', d: 'M7.6 11h5.8M7.6 14.5h5.8M7.6 18h3.4' })
+                ])),
+              h('span', { key: 'lead', className: 'dmxb-cat-lead' }, [
+                h('span', { key: 'name', className: 'dmxb-cat-name' }, t('bentoIndex')),
+                h('span', { key: 'count', className: 'dmxb-cat-count' }, [
+                  h('b', { key: 'n' }, String(entries.length)),
+                  h('span', { key: 'u' }, t('memoryUnit'))
+                ])
+              ]),
+              h('span', { key: 'peek', className: 'dmxb-cat-peek' }, [
+                h('span', { key: 'groups', className: 'dmxb-cat-lane' }, [
+                  h('span', { key: 'tag', className: 'dmxb-cat-lanetag' }, [
+                    icon('stack'),
+                    h('span', { key: 'l' }, t('idxGroup'))
+                  ]),
+                  categoryStats.length === 0
+                    ? h('span', { key: 'none', className: 'dmxb-cat-key' }, t('bentoNoMemories'))
+                    : h('span', { key: 'keys', className: 'dmxb-cat-keys' }, categoryStats.map(category => h('span', {
+                        key: category.key, className: 'dmxb-cat-key', style: { '--mark': category.color }
+                      }, [
+                        h('i', { key: 'm', 'aria-hidden': 'true' }),
+                        h('span', { key: 'l' }, category.label),
+                        h('b', { key: 'n' }, String(category.count))
+                      ])))
+                ]),
+                h('span', { key: 'time', className: 'dmxb-cat-lane' }, [
+                  h('span', { key: 'tag', className: 'dmxb-cat-lanetag' }, [
+                    icon('clock'),
+                    h('span', { key: 'l' }, t('idxTimeline'))
+                  ]),
+                  h('span', { key: 'ruler', className: 'dmxb-cat-ruler', 'aria-hidden': 'true' },
+                    timeDots.map((left, index) => h('i', { key: index, style: { left: left.toFixed(2) + '%' } }))),
+                  createdFirst !== null && createdLast !== null
+                    ? h('span', { key: 'range', className: 'dmxb-cat-range' }, [
+                        h('time', { key: 'a', dateTime: new Date(createdFirst).toISOString() }, formatDay(new Date(createdFirst).toISOString())),
+                        h('span', { key: 'dash', className: 'dmxb-cat-dash', 'aria-hidden': 'true' }, ''),
+                        h('time', { key: 'b', dateTime: new Date(createdLast).toISOString() }, formatDay(new Date(createdLast).toISOString()))
+                      ])
+                    : h('span', { key: 'range', className: 'dmxb-cat-range' }, [h('span', { key: 'none' }, '—')])
+                ])
+              ]),
+              h('span', { key: 'go', className: 'dmxb-go dmxb-cat-go', 'aria-hidden': 'true' },
+                h('svg', { viewBox: '0 0 24 24' }, h('path', { d: 'M9 6l6 6-6 6' })))
+            ])
+          ]),
           h('div', { key: 'grid', className: 'dmxb-grid' }, [
             card('total', capDanger ? 'dmxb-card--danger' : null, [
               head('stack', t('bentoAll'), null, () => setDrill('total'), 'total'),
@@ -4739,6 +5683,7 @@ window.__ModuleLoader__.load({
           ])
         ]),
         drillPanel,
+        explorerPanel,
         props.showInbox && inbox.length > 0
           ? h('div', { key: 'inbox-scrim', className: 'dmxb-scrim', onClick: () => props.onCloseInbox && props.onCloseInbox(), 'aria-hidden': true })
           : null,
