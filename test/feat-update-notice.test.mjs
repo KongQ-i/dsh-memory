@@ -53,3 +53,35 @@ test('只在持有更新时显示标题旁入口，外链安全且不抛错误�
     assert.equal(typeof en[key], 'string', 'en 覆盖 ' + key);
   }
 });
+
+test('2.5：新版先展示横幅；稍后只记住该版本并收成胶囊，更高版本重新出现', () => {
+  assert.match(rootSource, /const updateDismissed = updateTarget !== null && props\.dismissedUpdate === updateTarget\.latest;/);
+  assert.match(rootSource, /const updateBannerVisible = updateTarget !== null && !updateDismissed;/);
+  assert.match(rootSource, /const updatePillVisible = updateTarget !== null && updateDismissed;/);
+  assert.match(rootSource, /className: 'dmxb-update-banner', role: 'status', 'aria-live': 'polite'/);
+  assert.match(rootSource, /className: 'dmxb-update-go', href: updateTarget\.releaseUrl/);
+  assert.match(rootSource, /onClick: \(\) => \{ if \(props\.onDismissUpdate\) props\.onDismissUpdate\(updateTarget\.latest\); \}/);
+  assert.match(rootSource, /const UPDATE_DISMISS_KEY = 'dsh-memory\.update\.dismissed\.v1';/);
+  assert.match(rootSource, /writeDismissedUpdate\(key\);\s*setDismissedUpdate\(key\);/);
+  assert.match(rootSource, /const \[dismissedUpdate, setDismissedUpdate\] = useState\(readDismissedUpdate\);/);
+  assert.match(rootSource, /updatePillVisible\s*\?\s*h\('a', \{\s*key: 'update', className: 'dmxb-update-pill'/);
+  assert.match(rootSource, /\.dmxb-update-banner \{/);
+  assert.match(rootSource, /\.dmxb-update-go:focus-visible \{ outline: 2px solid var\(--ink\); outline-offset: 2px; \}/);
+});
+
+test('2.5：页脚检查状态可重试，有横幅时不重复提示，手动刷新强制检查', () => {
+  assert.match(rootSource, /if \(updateBannerVisible \|\| updatePillVisible\) return null;/);
+  assert.match(rootSource, /if \(phase === 'checking'\)/);
+  assert.match(rootSource, /if \(phase === 'latest'\)/);
+  assert.match(rootSource, /if \(phase === 'error'\)/);
+  assert.match(rootSource, /className: 'dmxb-foot-update is-checking', role: 'status'/);
+  assert.match(rootSource, /className: 'dmxb-foot-update is-error'/);
+  assert.match(rootSource, /const refreshPanel = useCallback\(\(\) => \{ load\(\); checkUpdate\(true\); \}, \[load, checkUpdate\]\);/);
+  assert.match(rootSource, /onRefresh: refreshPanel,\s*updateInfo,\s*dismissedUpdate,/);
+  for (const key of ['updateCheck', 'updateChecking', 'updateLatest', 'updateFailed', 'updateLater', 'updateView']) {
+    assert.equal(typeof zh[key], 'string', 'zh.' + key);
+    assert.equal(typeof en[key], 'string', 'en.' + key);
+    assert.ok(zh[key].length > 0 && en[key].length > 0);
+  }
+  assert.equal(zh.updateLatest, '已是最新 {version}');
+});

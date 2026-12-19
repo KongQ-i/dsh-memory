@@ -31,10 +31,11 @@ window.__ModuleLoader__.load({
     const VIEW_KEY = 'dsh-memory.view';
     const TL_DAYS = 3;
     // 自身版本随 package.json 一起升；更新检查只读 GitHub 的 latest release，不接触任何记忆或配置数据。
-    const PLUGIN_VERSION = '2.4.0';
+    const PLUGIN_VERSION = '2.5.0';
     const UPDATE_API_URL = 'https://api.github.com/repos/KongQ-i/dsh-memory/releases/latest';
     const UPDATE_RELEASE_PREFIX = 'https://github.com/KongQ-i/dsh-memory/releases/';
     const UPDATE_CACHE_KEY = 'dsh-memory.update.v1';
+    const UPDATE_DISMISS_KEY = 'dsh-memory.update.dismissed.v1';
     const UPDATE_CACHE_TTL_MS = 10 * 60 * 1000;
     const UPDATE_POLL_MS = 30 * 60 * 1000;
     const UPDATE_TIMEOUT_MS = 8000;
@@ -132,7 +133,9 @@ window.__ModuleLoader__.load({
         idxRecent: '最近强化', idxStale: '最久未强化',
         idxFound: '找到 {n} 条 / 共 {total} 条', idxUnknownDate: '日期未知',
         idxExpand: '展开全文', idxCollapse: '收起',
-        updateAvailable: '发现新版本 {version}', updateReleaseTitle: '在 GitHub 查看此次发布'
+        updateAvailable: '发现新版本 {version}', updateReleaseTitle: '在 GitHub 查看此次发布',
+        updateCheck: '检查更新', updateChecking: '检查更新中…', updateLatest: '已是最新 {version}',
+        updateFailed: '更新检查失败，点击重试', updateLater: '稍后', updateView: '查看更新'
       },
       en: {
         label: 'Memory',
@@ -223,7 +226,9 @@ window.__ModuleLoader__.load({
         idxRecent: 'Recently reinforced', idxStale: 'Longest untouched',
         idxFound: '{n} of {total}', idxUnknownDate: 'Date unknown',
         idxExpand: 'Show full summary', idxCollapse: 'Collapse',
-        updateAvailable: 'Update available {version}', updateReleaseTitle: 'View this release on GitHub'
+        updateAvailable: 'Update available {version}', updateReleaseTitle: 'View this release on GitHub',
+        updateCheck: 'Check for updates', updateChecking: 'Checking for updates…', updateLatest: 'Up to date {version}',
+        updateFailed: 'Update check failed, click to retry', updateLater: 'Later', updateView: 'View update'
       }
     };
     let UI = DICT.zh;
@@ -291,6 +296,14 @@ window.__ModuleLoader__.load({
     function writeUpdateCache(info) {
       try { window.localStorage.setItem(UPDATE_CACHE_KEY, JSON.stringify(info)); }
       catch (error) { /* 隐私模式或禁用存储时只是不缓存 */ }
+    }
+    function readDismissedUpdate() {
+      try { return window.localStorage.getItem(UPDATE_DISMISS_KEY) || ''; }
+      catch (error) { return ''; }
+    }
+    function writeDismissedUpdate(version) {
+      try { window.localStorage.setItem(UPDATE_DISMISS_KEY, String(version || '')); }
+      catch (error) { /* 仅本次页面隐藏，下次打开再提醒 */ }
     }
 
     /* ═══════════════════════ 2. 设计变量与样式 ═══════════════════════ */
@@ -1408,6 +1421,39 @@ window.__ModuleLoader__.load({
 .dmxb-update-pill:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .dmxb-update-pill i { width: 5px; height: 5px; border-radius: 50%; flex: none; background: currentColor; }
 .dmxb-update-pill svg { width: 11px; height: 11px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+/* 2.5 起：新版默认以一条完整横幅出现在顶栏下方；点「稍后」后收成标题旁的小胶囊，仍可点开。 */
+.dmxb-update-banner {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px;
+  padding: 10px 11px 10px 13px; border-radius: var(--r);
+  border: 1px solid color-mix(in srgb, var(--live) 32%, var(--hair-soft));
+  background: var(--live-soft); color: var(--ink); box-shadow: var(--card-shadow);
+  animation: dmxb-rise .28s cubic-bezier(.2,.8,.2,1) backwards;
+}
+.dmxb-update-ico {
+  width: 30px; height: 30px; flex: none; display: grid; place-items: center;
+  border-radius: 8px; border: 1px solid color-mix(in srgb, var(--live) 24%, transparent);
+  background: var(--card); color: var(--live-ink);
+}
+.dmxb-update-ico svg { width: 16px; height: 16px; display: block; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.dmxb-update-title { flex: 1 1 150px; min-width: 0; font-size: 13px; font-weight: 650; line-height: 1.45; letter-spacing: -.005em; color: var(--ink); overflow-wrap: anywhere; }
+.dmxb-update-actions { display: inline-flex; align-items: center; gap: 5px; flex: none; margin-left: auto; }
+.dmxb-update-later {
+  appearance: none; -webkit-appearance: none; min-height: 30px; padding: 0 9px; border: 0; border-radius: 6px;
+  background: transparent; color: var(--ink-dim); font: inherit; font-size: 12px; line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background .16s var(--ease), color .16s var(--ease);
+}
+.dmxb-update-later:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
+.dmxb-update-later:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+.dmxb-update-go {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 30px; padding: 0 11px;
+  border-radius: 7px; background: var(--ink); color: var(--card);
+  font-size: 12px; font-weight: 600; line-height: 1; text-decoration: none; white-space: nowrap;
+  transition: opacity .16s var(--ease), transform .16s var(--ease);
+}
+.dmxb-update-go:hover { opacity: .88; }
+.dmxb-update-go:active { transform: translateY(1px); }
+.dmxb-update-go:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.dmxb-update-go svg { width: 11px; height: 11px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .dmxb-searchwrap { position: relative; flex: 1 1 220px; min-width: 0; max-width: 620px; }
 .dmxb-tools { display: flex; align-items: center; gap: 6px; flex-shrink: 0; margin-left: auto; }
 .dmxb-btn {
@@ -2128,7 +2174,20 @@ window.__ModuleLoader__.load({
 .dmxb-msg { margin: 0 0 8px; font-size: 12px; line-height: 1.6; color: var(--ink-dim); }
 .dmxb-msg--error { color: var(--danger-ink); }
 
-.dmxb-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 2px 4px; font-size: 11px; color: var(--ink-faint); }
+.dmxb-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 5px 12px; padding: 0 2px 4px; font-size: 11px; color: var(--ink-faint); }
+.dmxb-foot-meta { display: inline-flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 4px 9px; min-width: 0; }
+.dmxb-foot-update {
+  appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; gap: 4px;
+  padding: 1px 2px; border: 0; border-radius: 4px; background: transparent; color: inherit;
+  font: inherit; font-size: 11px; line-height: 1.5; white-space: nowrap; text-decoration: none; cursor: pointer;
+  transition: color .16s var(--ease);
+}
+.dmxb-foot-update:hover:not(:disabled) { color: var(--ink-dim); }
+.dmxb-foot-update:disabled { cursor: default; }
+.dmxb-foot-update:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.dmxb-foot-update.is-error { color: var(--danger-ink); }
+.dmxb-foot-update.is-checking { opacity: .82; }
+.dmxb-foot-update svg { width: 11px; height: 11px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .dmxb-foot-time { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dmxb-dot { display: inline-block; width: 5px; height: 5px; border-radius: 50%; background: var(--ink); margin-right: 6px; vertical-align: middle; }
 
@@ -4856,6 +4915,11 @@ window.__ModuleLoader__.load({
         && typeof updateInfo.latest === 'string' && parseReleaseVersion(updateInfo.latest) !== null
         && typeof updateInfo.releaseUrl === 'string' && updateInfo.releaseUrl.startsWith(UPDATE_RELEASE_PREFIX)
         ? updateInfo : null;
+      const updateDismissed = updateTarget !== null && props.dismissedUpdate === updateTarget.latest;
+      const updateBannerVisible = updateTarget !== null && !updateDismissed;
+      const updatePillVisible = updateTarget !== null && updateDismissed;
+      const updateLabel = updateTarget === null ? '' : t('updateAvailable').replace('{version}', 'v' + updateTarget.latest);
+      const updateCurrentVersion = 'v' + (updateInfo.current || PLUGIN_VERSION);
       // 当年新增条数：日历卡片标题用它，和 7 天 sparkline 的 weekTotal 区分开。
       const calTotal = entries.filter(entry => {
         const at = Date.parse(entry.createdAt || '');
@@ -5316,6 +5380,52 @@ window.__ModuleLoader__.load({
         entries, initialView: browseMode, dialogRef: modalRef, onClose: () => setBrowseMode('')
       });
 
+      // GitHub 有新稳定版时：标题下方先给完整横幅；点「稍后」后收成标题旁的小胶囊，仍保留入口。
+      const updateBanner = updateBannerVisible ? h('section', {
+        key: 'update', className: 'dmxb-update-banner', role: 'status', 'aria-live': 'polite', 'aria-label': updateLabel
+      }, [
+        h('span', { key: 'ico', className: 'dmxb-update-ico', 'aria-hidden': 'true' },
+          h('svg', { viewBox: '0 0 24 24' }, h('path', { d: 'M12 4v10M8 10l4 4 4-4M5 19h14' }))),
+        h('strong', { key: 'title', className: 'dmxb-update-title' }, updateLabel),
+        h('span', { key: 'actions', className: 'dmxb-update-actions' }, [
+          h('button', {
+            key: 'later', type: 'button', className: 'dmxb-update-later',
+            onClick: () => { if (props.onDismissUpdate) props.onDismissUpdate(updateTarget.latest); }
+          }, t('updateLater')),
+          h('a', {
+            key: 'view', className: 'dmxb-update-go', href: updateTarget.releaseUrl,
+            target: '_blank', rel: 'noopener noreferrer', title: t('updateReleaseTitle'),
+            'aria-label': `${updateLabel} — ${t('updateView')}`
+          }, [
+            h('span', { key: 'label' }, t('updateView')),
+            h('svg', { key: 'arrow', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, h('path', { d: 'M7 17 17 7M9 7h8v8' }))
+          ])
+        ])
+      ]) : null;
+
+      const updateFooter = (() => {
+        // 有新版时由顶部横幅（或「稍后」后的标题胶囊）负责提示，页脚不重复。
+        if (updateBannerVisible || updatePillVisible) return null;
+        const phase = updateInfo.phase || 'idle';
+        const retry = () => { if (props.onCheckUpdate) props.onCheckUpdate(); };
+        if (phase === 'checking') {
+          return h('span', { key: 'u', className: 'dmxb-foot-update is-checking', role: 'status' }, t('updateChecking'));
+        }
+        if (phase === 'latest') {
+          return h('button', {
+            key: 'u', type: 'button', className: 'dmxb-foot-update', title: t('updateCheck'), onClick: retry
+          }, t('updateLatest').replace('{version}', updateCurrentVersion));
+        }
+        if (phase === 'error') {
+          return h('button', {
+            key: 'u', type: 'button', className: 'dmxb-foot-update is-error', title: t('updateFailed'), onClick: retry
+          }, t('updateFailed'));
+        }
+        return h('button', {
+          key: 'u', type: 'button', className: 'dmxb-foot-update', title: t('updateCheck'), onClick: retry
+        }, t('updateCheck'));
+      })();
+
 
       /* 卡片头 = 次级页面入口。aria-expanded 跟着展开态走；
          aria-controls 只在展开时给 —— 面板关着时 DOM 里没有那个 id，指过去就是悬空引用。 */
@@ -5428,15 +5538,15 @@ window.__ModuleLoader__.load({
             h('div', { key: 'title', className: 'dmxb-titlewrap' }, [
               h('div', { key: 'line', className: 'dmxb-titleline' }, [
                 h('h2', { key: 'h1', className: 'dmxb-h1' }, t('bentoTitle')),
-                updateTarget
+                updatePillVisible
                   ? h('a', {
                       key: 'update', className: 'dmxb-update-pill',
                       href: updateTarget.releaseUrl, target: '_blank', rel: 'noopener noreferrer',
                       title: t('updateReleaseTitle'),
-                      'aria-label': `${t('updateAvailable').replace('{version}', 'v' + updateTarget.latest)} — ${t('updateReleaseTitle')}`
+                      'aria-label': `${updateLabel} — ${t('updateReleaseTitle')}`
                     }, [
                       h('i', { key: 'dot', 'aria-hidden': 'true' }),
-                      h('span', { key: 'label' }, t('updateAvailable').replace('{version}', 'v' + updateTarget.latest)),
+                      h('span', { key: 'label' }, updateLabel),
                       h('svg', { key: 'arrow', viewBox: '0 0 24 24', 'aria-hidden': 'true' }, h('path', { d: 'M7 17 17 7M9 7h8v8' }))
                     ])
                   : null
@@ -5556,6 +5666,7 @@ window.__ModuleLoader__.load({
               }, h(UiIcon, { key: 'i', name: 'settings' }))
             ])
           ]),
+          updateBanner,
           selectedId !== ''
             ? (() => {
                 const hit = entries.find(entry => entry.id === selectedId);
@@ -5788,7 +5899,10 @@ window.__ModuleLoader__.load({
           ]),
           h('div', { key: 'foot', className: 'dmxb-foot' }, [
             h('span', { key: 'l' }, t('bentoLocal')),
-            h('span', { key: 'r', className: 'dmxb-foot-time' }, t('updatedAt').replace('{time}', formatClock(data.generatedAt)))
+            h('span', { key: 'r', className: 'dmxb-foot-meta' }, [
+              updateFooter,
+              h('span', { key: 'time', className: 'dmxb-foot-time' }, t('updatedAt').replace('{time}', formatClock(data.generatedAt)))
+            ])
           ])
         ]),
         drillPanel,
@@ -5921,6 +6035,7 @@ window.__ModuleLoader__.load({
       const [inboxMsg, setInboxMsg] = useState('');
       const [viewMode, setViewMode] = useState(readViewMode);
       const [updateInfo, setUpdateInfo] = useState({ phase: 'idle', current: PLUGIN_VERSION, latest: '', releaseUrl: '', publishedAt: '', checkedAt: 0 });
+      const [dismissedUpdate, setDismissedUpdate] = useState(readDismissedUpdate);
       const [cfg, setCfg] = useState(null);
       const [cfgBusy, setCfgBusy] = useState(false);
       const [cfgMsg, setCfgMsg] = useState('');
@@ -6590,6 +6705,13 @@ window.__ModuleLoader__.load({
             onSwitch: () => { saveViewMode('nebula'); setViewMode('nebula'); },
             onRefresh: refreshPanel,
             updateInfo,
+            dismissedUpdate,
+            onCheckUpdate: () => checkUpdate(true),
+            onDismissUpdate: version => {
+              const key = typeof version === 'string' ? version : '';
+              writeDismissedUpdate(key);
+              setDismissedUpdate(key);
+            },
             onOpenInbox: () => setShowInbox(true),
             showInbox,
             onCloseInbox: () => setShowInbox(false),
