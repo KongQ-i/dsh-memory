@@ -13,7 +13,7 @@ import { createDecayPolicy } from "./decay.js";
 import { rankRecallByTokens } from "./ranking.js";
 import { matchTags, normalizeToken } from "./text-match.js";
 import { tokenizeSource } from "./tokenize.js";
-export { countSummaryWordHits, matchTags, normalizeToken, parseTimeHint } from "./text-match.js";
+export { countSummaryWordHits, findTagPhraseSpans, matchTags, normalizeToken, parseTimeHint, splitSummaryWords, } from "./text-match.js";
 /**
  * 按查询命中的标签分组：命中标签即分区，只作提示/日志用途。
  * 匹配口径与 `matchTags` 一致：exact 或 prefix（标签以查询词开头）；不再接受

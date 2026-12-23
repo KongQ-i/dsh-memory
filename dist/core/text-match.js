@@ -111,13 +111,20 @@ function parseCountText(raw) {
     }
     return saw ? total + current : null;
 }
-function recentWindow(numberText, unit, nowMs) {
+function recentWindow(numberText, unit, nowMs, today, timeZone) {
     const vague = numberText === '几';
     let count = 1;
     if (numberText !== undefined && !vague) {
         const parsed = parseCountText(numberText);
-        if (parsed === null || parsed <= 0)
+        if (parsed === null)
             return { label: '最近7天', sinceMs: nowMs - 7 * DAY_MS, untilMs: nowMs };
+        if (parsed <= 0) {
+            // 「最近0天」按当天窗口（当天 00:00 → now），不再回落成最近 7 天。
+            const resolvedUnit = unit ?? '天';
+            if (resolvedUnit === '小时' || resolvedUnit === '个小时')
+                return { label: `最近0${resolvedUnit}`, sinceMs: nowMs, untilMs: nowMs };
+            return dayWindow('今天', nowMs, today, timeZone);
+        }
         count = parsed;
     }
     const resolvedUnit = unit ?? '天';
@@ -238,10 +245,10 @@ function scanMaskedWindows(masked, nowMs, today, timeZone) {
         if (raw === '最近') {
             if (!recentStandsAlone(masked.slice(end)))
                 continue;
-            windows.push({ ...recentWindow(undefined, undefined, nowMs), start, end });
+            windows.push({ ...recentWindow(undefined, undefined, nowMs, today, timeZone), start, end });
             continue;
         }
-        windows.push({ ...recentWindow(match[1], match[2], nowMs), start, end });
+        windows.push({ ...recentWindow(match[1], match[2], nowMs, today, timeZone), start, end });
     }
     const fixed = /前天|昨天|今天|上个月|这个月|上周|本周|这周|上月|本月/g;
     while ((match = fixed.exec(masked)) !== null) {
@@ -253,7 +260,12 @@ function scanMaskedWindows(masked, nowMs, today, timeZone) {
     return windows;
 }
 const RANGE_CONNECTOR = /^\s*(?:到|至|~|～|—|–|-|to|until|through)\s*$/i;
-/** 把单个或多个时间窗合成为一个提示：多个窗口取并集；用“到/至/…”连接时 label 记为“A到B”。 */
+/**
+ * 把单个或多个时间窗合成为一个提示：
+ * - 用“到/至/…”连接的是连续区间，按首尾包络判定；
+ * - 无连接词的多个窗口按真实并集判定（windows 只保留合并后的离散窗口，不覆盖中间空档）；
+ * - label 始终按原始顺序拼接，since/until 保持并集包络以兼容既有调用方。
+ */
 function hintFromWindows(windows, maskedText) {
     const present = windows.filter(window => Number.isFinite(window.sinceMs) && Number.isFinite(window.untilMs));
     if (present.length === 0)
@@ -287,10 +299,40 @@ function hintFromWindows(windows, maskedText) {
     }
     const sinceMs = Math.min(...unique.map(window => window.sinceMs));
     const untilMs = Math.max(...unique.map(window => window.untilMs));
+    const label = unique.map(window => window.label).join(allConnected ? '到' : '、');
+    if (allConnected) {
+        return {
+            label,
+            since: new Date(sinceMs).toISOString(),
+            until: new Date(untilMs).toISOString(),
+        };
+    }
+    const merged = [];
+    for (const window of [...unique].sort((left, right) => left.sinceMs - right.sinceMs || left.untilMs - right.untilMs)) {
+        const last = merged[merged.length - 1];
+        if (last !== undefined && window.sinceMs <= last.untilMs) {
+            if (window.untilMs > last.untilMs)
+                last.untilMs = window.untilMs;
+        }
+        else {
+            merged.push({ sinceMs: window.sinceMs, untilMs: window.untilMs });
+        }
+    }
+    if (merged.length <= 1) {
+        return {
+            label,
+            since: new Date(sinceMs).toISOString(),
+            until: new Date(untilMs).toISOString(),
+        };
+    }
     return {
-        label: unique.map(window => window.label).join(allConnected ? '到' : '、'),
+        label,
         since: new Date(sinceMs).toISOString(),
         until: new Date(untilMs).toISOString(),
+        windows: merged.map(window => ({
+            since: new Date(window.sinceMs).toISOString(),
+            until: new Date(window.untilMs).toISOString(),
+        })),
     };
 }
 // ---------------------------------------------------------------------------
@@ -311,7 +353,7 @@ function tokenWindows(tokens, nowMs, today, timeZone) {
         if (raw === '最近') {
             const next = index + 1 < tokens.length ? tokens[index + 1].trim() : '';
             if (next === '') {
-                windows.push(recentWindow(undefined, undefined, nowMs));
+                windows.push(recentWindow(undefined, undefined, nowMs, today, timeZone));
                 continue;
             }
             if (/^\d{1,4}$/.test(next) || /^[零〇一二两三四五六七八九十百]+$/.test(next)) {
@@ -319,7 +361,7 @@ function tokenWindows(tokens, nowMs, today, timeZone) {
                 const unitToken = index + 2 < tokens.length ? tokens[index + 2].trim() : '';
                 if (SEPARATE_UNITS.has(unitToken))
                     unit = unitToken;
-                windows.push(recentWindow(next, unit, nowMs));
+                windows.push(recentWindow(next, unit, nowMs, today, timeZone));
                 continue;
             }
             if (next === '几') {
@@ -327,12 +369,12 @@ function tokenWindows(tokens, nowMs, today, timeZone) {
                 const unitToken = index + 2 < tokens.length ? tokens[index + 2].trim() : '';
                 if (SEPARATE_UNITS.has(unitToken))
                     unit = unitToken;
-                windows.push(recentWindow(next, unit, nowMs));
+                windows.push(recentWindow(next, unit, nowMs, today, timeZone));
                 continue;
             }
             const compact = DURATION_TOKEN_RE.exec(next);
             if (compact !== null) {
-                windows.push(recentWindow(compact[1], compact[2], nowMs));
+                windows.push(recentWindow(compact[1], compact[2], nowMs, today, timeZone));
                 continue;
             }
             // 后面不是时长/独立边界（如“最近 记住”被拆成两个 token）：不当作时间表达。
@@ -341,7 +383,7 @@ function tokenWindows(tokens, nowMs, today, timeZone) {
         if (raw.startsWith('最近')) {
             const compact = RECENT_DURATION_TOKEN_RE.exec(raw);
             if (compact !== null)
-                windows.push(recentWindow(compact[1], compact[2], nowMs));
+                windows.push(recentWindow(compact[1], compact[2], nowMs, today, timeZone));
             continue;
         }
         if (FIXED_TIME_WORDS.has(raw))
@@ -419,25 +461,99 @@ function hasTagPhrase(runs, atoms) {
     return false;
 }
 /**
- * 原文 → 允许连字符/下划线/空白连接的短语块（标点/换行等硬分隔会切断短语）。
- * 每块是脚本 run 序列："使用dsh-memory插件" → ["使用","dsh","memory","插件"]。
+ * 原文 → 允许连字符/下划线/空白连接的短语块，并保留每个 run 的原文位置。
+ * 标点/换行等硬分隔会切断短语；每块是脚本 run 序列：
+ * "使用dsh-memory插件" → [{使用}, {dsh}, {memory}, {插件}]。
  */
-function phraseRunsByChunk(text) {
+function positionedRunsByChunk(text) {
     const chunks = [];
-    for (const chunk of text.toLowerCase().split(/[^\p{L}\p{N}\s_-]+/u)) {
-        if (chunk === '')
-            continue;
+    for (const chunkMatch of text.matchAll(/[\p{L}\p{N}\s_-]+/gu)) {
+        const chunk = chunkMatch[0];
+        const base = chunkMatch.index ?? 0;
         const runs = [];
-        for (const part of chunk.split(/[\s_-]+/u)) {
-            if (part === '')
-                continue;
-            for (const run of splitScriptRuns(part))
-                runs.push(run);
+        for (const partMatch of chunk.matchAll(/[^\s_-]+/gu)) {
+            const part = partMatch[0];
+            let offset = base + (partMatch.index ?? 0);
+            for (const run of splitScriptRuns(part)) {
+                runs.push({ text: run, start: offset, end: offset + run.length });
+                offset += run.length;
+            }
         }
         if (runs.length > 0)
             chunks.push(runs);
     }
     return chunks;
+}
+/** 原文 → 允许连字符/下划线/空白连接的短语块（每块是脚本 run 文本序列）。 */
+function phraseRunsByChunk(text) {
+    return positionedRunsByChunk(text.toLowerCase()).map(runs => runs.map(run => run.text));
+}
+/**
+ * 标签短语在原文中的全部 exact 出现区间（与 matchTags/hasTagPhrase 同一边界规则）：
+ * 标签原子序列在短语块内连续出现，且前后相邻 run 只能是块边界或 CJK 文字。
+ * 排序层用它替代无边界 indexOf，避免更长标识符（dsh-memory-legacy / xdsh-memory /
+ * memory_recall_v2 / OpenCode GoPro / dsh-memoryx）让较短标签拿 exact。
+ */
+export function findTagPhraseSpans(text, tag) {
+    if (typeof text !== 'string' || text === '' || typeof tag !== 'string')
+        return [];
+    const atoms = phraseAtoms(tag);
+    if (atoms.length === 0)
+        return [];
+    const spans = [];
+    for (const runs of positionedRunsByChunk(text.toLowerCase())) {
+        for (let start = 0; start + atoms.length <= runs.length; start += 1) {
+            let matched = true;
+            let spanStart = runs[start].start;
+            let spanEnd = runs[start].end;
+            let touchesLeft = true;
+            let touchesRight = true;
+            for (let offset = 0; offset < atoms.length; offset += 1) {
+                const atom = atoms[offset];
+                const run = runs[start + offset];
+                if (isCjkText(atom)) {
+                    // 中文没有词间分隔：CJK 原子在 CJK run 内按子串匹配（紧邻汉字仍算独立出现），
+                    // 与普通 token/摘要的“中文子串”口径一致；示例“检查记忆插件记忆的…”仍命中「记忆插件」。
+                    const at = run.text.indexOf(atom);
+                    if (at < 0) {
+                        matched = false;
+                        break;
+                    }
+                    if (offset === 0) {
+                        spanStart = run.start + at;
+                        touchesLeft = at === 0;
+                    }
+                    if (offset === atoms.length - 1) {
+                        spanEnd = run.start + at + atom.length;
+                        touchesRight = spanEnd === run.end;
+                    }
+                    else if (at + atom.length < run.text.length) {
+                        matched = false; // 同一 run 内还有后续内容却要接下一个原子：不支持跨原子同 run 拆分
+                        break;
+                    }
+                }
+                else {
+                    if (run.text !== atom) {
+                        matched = false;
+                        break;
+                    }
+                    if (offset === 0)
+                        spanStart = run.start;
+                    if (offset === atoms.length - 1)
+                        spanEnd = run.end;
+                }
+            }
+            if (!matched)
+                continue;
+            const before = runs[start - 1];
+            const after = runs[start + atoms.length];
+            const beforeOk = !touchesLeft || before === undefined || isCjkText(before.text);
+            const afterOk = !touchesRight || after === undefined || isCjkText(after.text);
+            if (beforeOk && afterOk)
+                spans.push({ start: spanStart, end: spanEnd });
+        }
+    }
+    return spans;
 }
 /** 最强标签匹配：任一 exact 即 exact，否则任一 prefix 即 prefix。 */
 export function matchTags(tags, tokens, text) {
@@ -487,6 +603,25 @@ const DIGIT_ONLY = /^\p{N}+$/u;
 const LETTER = /\p{L}/u;
 // 拉丁词边界：只有拉丁字母与数字算词内字符；CJK 紧邻（“修复bug后”）算词边界。
 const WORD_CHAR = /[\p{Script=Latin}\p{N}]/u;
+/**
+ * 摘要按文字种类拆出的拉丁/数字整词（小写）：只含拉丁字母与数字的连续 run，
+ * 与 countSummaryWordHits 的整词边界同一口径。例：
+ * "今天修复bug后重新发布" → ["bug"]；"已安装dsh-memory插件" → ["dsh","memory"]。
+ */
+export function splitSummaryWords(summary) {
+    if (typeof summary !== 'string' || summary === '')
+        return [];
+    const words = [];
+    for (const match of summary.toLowerCase().matchAll(/[\p{L}\p{N}]+/gu)) {
+        // 与 tokenize/countSummaryWordHits 同源：先按文字种类拆段，拉丁/数字整词不吞并相邻汉字；
+        // 仅保留非 CJK run（“今天修复bug后重新发布” → ["bug"]，“已安装dsh-memory插件” → ["dsh","memory"]）。
+        for (const run of splitScriptRuns(match[0])) {
+            if (run !== '' && !isCjkText(run))
+                words.push(run);
+        }
+    }
+    return words;
+}
 function letterCount(token) {
     let letters = 0;
     for (const char of token) {

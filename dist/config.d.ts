@@ -7,7 +7,7 @@ declare const defaults: {
     fade_at_hours: number;
     delete_at_hours: number;
     fade_min_observe_hours: number;
-    /** 预留：trash/ 目录的保留天数，由 storage/retention.js 消费。 */
+    /** 回收站保留天数：移入 trash/ 满该天数后才永久清除；可恢复/手动彻底清除。 */
     trash_days: number;
     recall_threshold: number;
     exact_floor: number;

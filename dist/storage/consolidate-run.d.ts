@@ -5,9 +5,11 @@ export declare const CONSOLIDATE_MARKER = ".consolidate.json";
 export declare const CONSOLIDATE_LOG = "consolidate.log";
 export declare function dayKey(date: Date, timeZone: string): string;
 export interface ConsolidateResult {
-    readonly ran: boolean;
+    readonly ran?: boolean;
     readonly clusters?: number;
     readonly merged?: number;
+    /** 本次移入回收站的被合并条目数（与 merged 一致；保留字段便于审计口径）。 */
+    readonly trashed?: number;
     readonly skipped?: string;
     readonly reason?: string;
     readonly merges?: readonly {
@@ -17,12 +19,7 @@ export interface ConsolidateResult {
     }[];
     readonly problem?: string;
 }
-/**
- * 执行一次整合。
- *
- * @returns 统计。`ran:false` 表示今天已经跑过。
- */
-export declare function consolidateOnce(root: string, options?: {
+export interface ConsolidateOnceOptions {
     readonly config?: Partial<MemoryConfig> | MemoryConfig;
     readonly now?: Date;
     readonly force?: boolean;
@@ -30,7 +27,29 @@ export declare function consolidateOnce(root: string, options?: {
     readonly maxMerges?: number;
     /** 宿主卸载时中止等锁。 */
     readonly shouldStop?: () => boolean;
-}): Promise<ConsolidateResult>;
+}
+export interface ConsolidateLockedOptions {
+    readonly config?: Partial<MemoryConfig> | MemoryConfig;
+    readonly now?: Date;
+    readonly force?: boolean;
+    readonly threshold?: number;
+    readonly maxMerges?: number;
+    /** 持锁复核回调（由调用方锁流程传入；独立调用可省略）。 */
+    readonly assertHeld?: () => Promise<void>;
+}
+/**
+ * 在**已持有归档锁**的前提下执行一次整合（不再取锁）。
+ *
+ * 供 `reclaimSpace` 把「强制整合 + 腾空」放进同一持锁流程使用；也可供已有锁的上层调用。
+ * 行为与 `consolidateOnce` 相同：同日判重、失败标记、`force` 强制整合、写入 `.consolidate.json`。
+ */
+export declare function consolidateOnceLocked(root: string, options?: ConsolidateLockedOptions): Promise<ConsolidateResult>;
+/**
+ * 执行一次整合。
+ *
+ * @returns 统计。`ran:false` 表示今天已经跑过。
+ */
+export declare function consolidateOnce(root: string, options?: ConsolidateOnceOptions): Promise<ConsolidateResult>;
 /**
  * 启动时调用：只做「今天还没跑过」的整合，失败吞掉。
  *

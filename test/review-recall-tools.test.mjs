@@ -62,28 +62,42 @@ function makeEntry(overrides = {}) {
   };
 }
 
-test('B10·confirmed 与 injected 一样受每小时上限约束（8 条 → cap=3）', () => {
-  for (const stage of ['injected', 'confirmed']) {
+test('B10·仅 confirmed / used 计入强化并受每小时上限约束；injected 不再自动强化', () => {
+  for (const stage of ['confirmed', 'used']) {
     const hits = Array.from({ length: 8 }, (_, minute) => makeHit('m-1', stage, minute));
     const grouped = aggregateHits(hits, HOUR, 3);
     assert.equal(grouped.get('m-1')?.increment, 3, `${stage} 8 条不得超 cap`);
   }
+  // 2.6.0「实际用过才强化」：仅 injected 的命中不再计入强化（不涨 rep、不刷新、不复活）。
+  const injectedOnly = aggregateHits(Array.from({ length: 8 }, (_, minute) => makeHit('m-1', 'injected', minute)), HOUR, 3);
+  assert.equal(injectedOnly.size, 0, 'injected 不计入强化');
+  // 显式传 stages 可保留旧口径（离线对照/迁移用），并仍受同一 cap 约束。
+  const legacy = aggregateHits(Array.from({ length: 8 }, (_, minute) => makeHit('m-1', 'injected', minute)), HOUR, 3, { stages: ['injected', 'confirmed', 'used'] });
+  assert.equal(legacy.get('m-1')?.increment, 3);
 });
 
-test('B10·同一 id 同一小时 injected + confirmed 共用同一个 cap', () => {
+test('B10·同一 id 同一小时 confirmed / used 共用同一个 cap；injected 不占额度', () => {
   const hits = [
     makeHit('m-1', 'injected', 0),
     makeHit('m-1', 'injected', 1),
     makeHit('m-1', 'confirmed', 2),
     makeHit('m-1', 'confirmed', 3),
   ];
-  assert.equal(aggregateHits(hits, HOUR, 3).get('m-1')?.increment, 3);
+  assert.equal(aggregateHits(hits, HOUR, 3).get('m-1')?.increment, 2, '只计 2 条 confirmed');
 
   const underCap = aggregateHits([
     makeHit('m-1', 'injected', 0),
     makeHit('m-1', 'confirmed', 1),
   ], HOUR, 3);
-  assert.equal(underCap.get('m-1')?.increment, 2);
+  assert.equal(underCap.get('m-1')?.increment, 1, 'injected 不强化也不占额度');
+
+  const mixed = aggregateHits([
+    makeHit('m-1', 'confirmed', 0),
+    makeHit('m-1', 'used', 1),
+    makeHit('m-1', 'used', 2),
+    makeHit('m-1', 'confirmed', 3),
+  ], HOUR, 3);
+  assert.equal(mixed.get('m-1')?.increment, 3, 'confirmed 与 used 共用每小时上限');
 });
 
 test('B10·默认 cap 取 rep_per_hour_cap，且按 id 分别限额', () => {
@@ -239,7 +253,7 @@ async function snapshotTree(root) {
   return files;
 }
 
-test('B13·memory_recall 与 selectRecall / 自动 createFileRecall 同序同分，默认 5 条、上限 20 条', async () => {
+test('B13·memory_recall 与 selectRecall / 自动 createFileRecall 同序同分，默认 3 条并按预算档位分页', async () => {
   await tempRoot('dsh-review-recall-tools-', async (root) => {
     const entries = publishCorpus();
     await writeIndex(root, entries);
@@ -252,8 +266,8 @@ test('B13·memory_recall 与 selectRecall / 自动 createFileRecall 同序同分
     assert.ok(ranked.length >= 21, `语料应产出至少 21 个合格候选（实际 ${ranked.length}）`);
 
     const byDefault = await recall.execute({ query: '发布方式' });
-    assert.equal(byDefault.items.length, 5, '默认只取前 5 条');
-    assert.deepEqual(byDefault.items.map(item => item.id), ranked.slice(0, 5).map(item => item.id));
+    assert.equal(byDefault.items.length, 3, '默认只取前 3 条（约 800 估算 Token 档）');
+    assert.deepEqual(byDefault.items.map(item => item.id), ranked.slice(0, 3).map(item => item.id));
     for (const [index, item] of byDefault.items.entries()) {
       const base = ranked[index];
       assert.deepEqual(Object.keys(item).sort(), ['id', 'match', 'score', 'strength', 'summary', 'topic']);
@@ -265,20 +279,26 @@ test('B13·memory_recall 与 selectRecall / 自动 createFileRecall 同序同分
     }
 
     const capped = await recall.execute({ query: '发布方式', limit: 999 });
-    assert.equal(capped.items.length, 20, 'limit 上限 20 条');
-    assert.deepEqual(capped.items.map(item => item.id), ranked.slice(0, 20).map(item => item.id));
+    assert.equal(capped.items.length, 8, '标准档最多 8 条（约 1500 估算 Token）');
+    assert.deepEqual(capped.items.map(item => item.id), ranked.slice(0, 8).map(item => item.id));
+    assert.equal(capped.has_more, true);
+    const page2 = await recall.execute({ query: '发布方式', limit: 999, cursor: capped.next_cursor });
+    assert.ok(page2.items.length > 0, '可用 next_cursor 继续分页');
+    const elastic = await recall.execute({ query: '发布方式', tier: 'elastic', limit: 12 });
+    assert.equal(elastic.items.length, 12, '弹性档最多 12 条（约 2400 估算 Token）');
+    assert.deepEqual(elastic.items.map(item => item.id), ranked.slice(0, 12).map(item => item.id));
 
     const three = await recall.execute({ query: '发布方式', limit: 3 });
     assert.deepEqual(three.items.map(item => item.id), ranked.slice(0, 3).map(item => item.id));
 
-    // 自动路径 createFileRecall 走同一个 selectRecall：候选全集与工具前 20 完全一致。
+    // 自动路径 createFileRecall 走同一个 selectRecall：候选全集与排序入口一致。
     const auto = await createFileRecall({ root, config })({
       sessionId: 'session-review', query: '发布方式', current: ['发布方式'], history: [],
       signal: new AbortController().signal,
     });
     assert.deepEqual(auto.map(item => item.id), ranked.map(item => item.id), '自动与手工必须同序');
-    assert.deepEqual(auto.slice(0, 20).map(item => item.id), capped.items.map(item => item.id));
-    for (const [index, item] of auto.slice(0, 5).entries()) {
+    assert.deepEqual(auto.slice(0, 8).map(item => item.id), capped.items.map(item => item.id));
+    for (const [index, item] of auto.slice(0, 3).entries()) {
       assert.ok(Math.abs(item.score - byDefault.items[index].score) < 1e-6);
       assert.equal(item.match, byDefault.items[index].match);
     }
@@ -379,9 +399,11 @@ test('memory_recall·limit 归一化与输入校验', async () => {
     }
     for (const limit of [0, 2.5, '3', -10]) {
       const result = await tools.memory_recall.execute({ query: '发布方式', limit });
-      assert.equal(result.items.length, 5, `非法 limit=${String(limit)} 应回落默认 5`);
+      assert.equal(result.items.length, 3, `非法 limit=${String(limit)} 应回落默认 3`);
     }
     const clamped = await tools.memory_recall.execute({ query: '发布方式', limit: 999 });
-    assert.equal(clamped.items.length, 20);
+    assert.equal(clamped.items.length, 8);
+    const elastic = await tools.memory_recall.execute({ query: '发布方式', limit: 999, tier: 'elastic' });
+    assert.equal(elastic.items.length, 12);
   });
 });

@@ -37,9 +37,31 @@ test('分类：置顶 / 偏好 / 事件 / 普通', () => {
     assert.equal(classifyRetention(entry([])), 'normal');
 });
 
-test('词表命中是包含关系（标签里带「偏好」也算）', () => {
+test('保留期显式分类（2.6.0）：易失只认精确/显式标签，偏好按类别词首尾锚定，来源/元信息归 normal', () => {
+    // 易失型不再对任意标签做子串命中：只带词根的派生标签归普通保留（更晚到期，不会更早删）。
+    assert.equal(classifyRetention(entry(['安装包'])), 'normal');
+    assert.equal(classifyRetention(entry(['测试环境部署说明'])), 'normal');
+    assert.equal(classifyRetention(entry(['版本号'])), 'normal');
+    // 偏好：类别词锚定在规范化标签首/尾的派生标签仍按偏好；紧邻否定的不算。
     assert.equal(classifyRetention(entry(['前端设计偏好'])), 'preference');
-    assert.equal(classifyRetention(entry(['安装包'])), 'ephemeral');
+    assert.equal(classifyRetention(entry(['规则意识'])), 'preference');
+    assert.equal(classifyRetention(entry(['流程约定'])), 'preference');
+    assert.equal(classifyRetention(entry(['非偏好'])), 'normal');
+    assert.equal(classifyRetention(entry(['不规则'])), 'normal');
+    // 来源/元信息标签（记忆迁移 / 外部导入）不再因含「迁移」被误判成易失型。
+    assert.equal(classifyRetention(entry(['记忆迁移'])), 'normal');
+    assert.equal(classifyRetention(entry(['外部导入'])), 'normal');
+    assert.equal(classifyRetention(entry(['关系迁移'])), 'normal');
+    // 规范化后的精确标签仍按偏好/易失生效。
+    assert.equal(classifyRetention(entry(['偏好'])), 'preference');
+    assert.equal(classifyRetention(entry(['临时'])), 'ephemeral');
+    assert.equal(classifyRetention(entry(['测试'])), 'ephemeral');
+    // 显式类别标签（大小写/全半角/空白归一）。
+    assert.equal(classifyRetention(entry(['retention:preference'])), 'preference');
+    assert.equal(classifyRetention(entry(['类别：临时'])), 'ephemeral');
+    assert.equal(classifyRetention(entry(['Retention = Normal'])), 'normal');
+    // 同时命中偏好与易失时按更该留下处理。
+    assert.equal(classifyRetention(entry(['临时', '约定'])), 'preference');
 });
 
 test('置顶优先于其他分类', () => {

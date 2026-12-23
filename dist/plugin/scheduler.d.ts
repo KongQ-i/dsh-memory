@@ -5,6 +5,8 @@ export interface DueArchiveResult {
     readonly hour: string;
     readonly written: number;
     readonly consumedPending: number;
+    /** 该小时归档返回的告警（如 `fuse-fade 拟21 实20 顺延1`）；无告警时缺省。 */
+    readonly warning?: string;
     /** 该小时失败时的可见原因；失败不会中断后续小时的补跑。 */
     readonly error?: string;
 }
@@ -19,6 +21,7 @@ export declare function clockIsStable(root: string, now: UtcInstant): Promise<bo
 export declare function runDueArchives(root: string, config: MemoryConfig, options?: {
     now?: UtcInstant;
     clockStable?: boolean;
+    log?: PluginLogger;
 }): Promise<{
     stable: boolean;
     hours: string[];
@@ -35,9 +38,10 @@ export declare function startArchiveLifecycle(ctx: Context, root: string, config
     /** 注入日志句柄；省略时自建一份 `<root>/.debug.log` 记录器。 */
     log?: PluginLogger;
 }): Promise<void>;
-/** 归档/恢复失败的最小日志契约（与 `createLogger` 的返回值兼容）。 */
+/** 归档/恢复/告警的最小日志契约（与 `createLogger` 的返回值兼容）。 */
 export interface PluginLogger {
     error(message: string, data?: unknown): void;
+    warn?(message: string, data?: unknown): void;
 }
 /**
  * 故障必须可见，但不能刷屏。

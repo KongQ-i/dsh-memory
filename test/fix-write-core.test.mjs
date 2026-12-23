@@ -82,7 +82,7 @@ test('H1 同轮更新 + 冷区强命中复活：正文与 INDEX 都是新值并�
     });
     await seedVault(root, [old]);
     await appendHitLine(root, {
-      session: 's1', id: 'm-1', injectedAt: HOUR, match: 'exact', score: 2, clue: 'strong', stage: 'injected',
+      session: 's1', id: 'm-1', injectedAt: HOUR, match: 'exact', score: 2, clue: 'strong', stage: 'confirmed',
     });
     const outcome = await runHourlyArchive(root, {
       hour: HOUR, now: NOW, clockStable: true, runId: `${HOUR}#h1a`, counts: {},
@@ -329,7 +329,7 @@ test('H2 迟到命中归入当前归档时段：强化生效且旧分片被消�
     // 历史小时（06 点）才记上的命中，归档 10 点时把它归到本轮处理。
     await appendHitLine(root, {
       session: 'session-A', id: 'm-late0000001', injectedAt: '2026-12-17T06:10:00.000Z',
-      match: 'exact', score: 2, clue: 'normal', stage: 'injected',
+      match: 'exact', score: 2, clue: 'normal', stage: 'confirmed',
     });
     const outcome = await runHourlyArchive(root, {
       hour: HOUR, now: NOW, clockStable: true, runId: `${HOUR}#h2late`, counts: {},
@@ -356,7 +356,7 @@ test('H2 已提交归档未搬移分片：凭 drained 账本只补搬移，不�
     await seedVault(root, [item]);
     await appendHitLine(root, {
       session: 'session-A', id: 'm-drain000001', injectedAt: HOUR,
-      match: 'exact', score: 2, clue: 'strong', stage: 'injected',
+      match: 'exact', score: 2, clue: 'strong', stage: 'confirmed',
     });
     await writeFile(join(root, 'hits', '.drained.json'), `${JSON.stringify(['session-A/' + HOUR_KEY])}\n`, 'utf8');
     await runHourlyArchive(root, {
@@ -383,7 +383,7 @@ test('H2 坏分片隔离告警：其他会话照常强化、其他小时继续�
     await seedVault(root, [good, later]);
     await appendHitLine(root, {
       session: 'session-good', id: 'm-good0000001', injectedAt: HOUR,
-      match: 'exact', score: 2, clue: 'strong', stage: 'injected',
+      match: 'exact', score: 2, clue: 'strong', stage: 'confirmed',
     });
     await mkdir(join(root, 'hits', 'session-bad'), { recursive: true });
     await writeFile(join(root, 'hits', 'session-bad', `${HOUR_KEY}.log`), 'broken-line-with-sensitive-text\n', 'utf8');

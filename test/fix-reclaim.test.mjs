@@ -88,7 +88,7 @@ test('没有 INDEX 时不崩，一条不删也不留痕', async () => {
     try {
         assert.deepEqual(await readdir(root), []);
         const result = await reclaimSpace(root, { config: resolveConfig({ memory_max_entries: 10 }), now: NOW });
-        assert.deepEqual(result, { merged: 0, removed: 0, rows: 0, capacity: 10 });
+        assert.deepEqual(result, { merged: 0, removed: 0, trashed: 0, rows: 0, capacity: 10 });
         assert.equal(result.skipped, undefined, '没有 INDEX 不是「空间够」也不是「坏索引」');
         assert.deepEqual(await readdir(root), [], '空库不该被凭空写出文件');
     }
@@ -221,33 +221,43 @@ test('先删冷区、同区最弱先走；正文行同步消失，未删的行�
         assert.ok(factsBefore.includes('m-hot00000001'));
 
         const result = await reclaimSpace(root, { config, now: NOW });
+        // 2.6.0：单次腾空最多 ceil(容量×5%) 条（至少 1 条）；容量 5 → 单轮只移出 1 条（进回收站）。
         assert.equal(result.merged, 0, '主题互不相似，不该合并');
-        assert.equal(result.removed, 2);
-        assert.equal(result.rows, 4);
+        assert.equal(result.removed, 1);
+        assert.equal(result.trashed, 1);
+        assert.equal(result.rows, 5);
         assert.equal(result.capacity, 5);
 
         const indexAfter = await readFile(join(root, 'INDEX.md'), 'utf8');
         assert.ok(!indexAfter.includes('m-fade0000001'), '最弱的冷条目必须先走');
-        assert.ok(!indexAfter.includes('m-fade0000002'));
-        for (const kept of ['m-fade0000003', 'm-hot00000001', 'm-hot00000002', 'm-hot00000003'])
+        for (const kept of ['m-fade0000002', 'm-fade0000003', 'm-hot00000001', 'm-hot00000002', 'm-hot00000003'])
             assert.ok(indexAfter.includes(kept), `${kept} 不该被删`);
         assert.equal(indexAfter, serializeIndexTable([
-            entries[2], entries[3], entries[4], entries[5],
-        ]), 'INDEX 必须等于「删掉两条后重新序列化」的结果，没有残留行');
+            entries[1], entries[2], entries[3], entries[4], entries[5],
+        ]), 'INDEX 必须等于「删掉一条后重新序列化」的结果，没有残留行');
 
         // 热区正文完全没被碰：未删的行一字不改。
         assert.equal(await readFile(join(root, 'facts.md'), 'utf8'), factsBefore);
-        // 冷区正文只剩留下来的那一条。
-        assert.equal(await readFile(join(root, 'faded.md'), 'utf8'), `${serializeBodyLine(bodyOf(entries[2]))}\n`);
+        // 冷区正文只剩留下来的两条。
+        assert.equal(await readFile(join(root, 'faded.md'), 'utf8'),
+            `${serializeBodyLine(bodyOf(entries[1]))}\n${serializeBodyLine(bodyOf(entries[2]))}\n`);
 
+        // 2.6.0：移除先进回收站，不再硬删；reconcile.log 写 trash-in 逐条审计（不含正文）。
         const log = await readFile(join(root, 'reconcile.log'), 'utf8');
         const lines = log.split('\n').filter(line => line !== '');
-        assert.equal(lines.length, 2);
-        assert.match(lines[0], new RegExp(`^${NOW} reclaim removed m-fade0000001\\(甲\\) strength=\\d\\.\\d{3}$`));
-        assert.match(lines[1], new RegExp(`^${NOW} reclaim removed m-fade0000002\\(乙\\) strength=\\d\\.\\d{3}$`));
-        // 越老越弱：先删的那条强度必须更小。
-        const strength = line => Number(/strength=([\d.]+)$/.exec(line)[1]);
-        assert.ok(strength(lines[0]) < strength(lines[1]), '最弱的先删');
+        assert.equal(lines.length, 1);
+        assert.match(lines[0], new RegExp(`^${NOW} trash-in id=m-fade0000001 topic=甲 reason=reclaim from=faded strength=\\d\\.\\d{3}$`));
+        const { listTrash } = await import('../dist/storage/trash.js');
+        const trash = await listTrash(root, { config });
+        assert.equal(trash.total, 1);
+        assert.equal(trash.entries[0].id, 'm-fade0000001');
+        assert.equal(trash.entries[0].reason, 'reclaim');
+        assert.equal(trash.entries[0].fromZone, 'faded');
+        // 原强度写进回收站条目（越老越弱：先删的那条强度必须更小）。
+        const stored = JSON.parse(await readFile(join(root, 'trash', 'trash.json'), 'utf8'));
+        assert.ok(stored.entries[0].strength > 0 && stored.entries[0].strength < 1);
+        assert.ok(stored.entries[0].body.value.startsWith('内容-'), '回收项保存完整正文供恢复');
+        assert.ok(!log.includes('内容-'), '审计不含正文');
     }
     finally {
         await rm(root, { recursive: true, force: true });
@@ -269,7 +279,7 @@ test('冷区删空了还不够时，继续用热区候选补足', async () => {
         ];
         await writeLibrary(root, entries);
 
-        const result = await reclaimSpace(root, { config, now: NOW });
+        const result = await reclaimSpace(root, { config, now: NOW, maxRemovals: 2 });
         assert.equal(result.removed, 2);
         assert.equal(result.rows, 4);
         const indexAfter = await readFile(join(root, 'INDEX.md'), 'utf8');
@@ -305,7 +315,8 @@ test('目标要的比候选多时，删到候选用完为止，不无限循环',
         ];
         await writeLibrary(root, entries);
 
-        const result = await reclaimSpace(root, { config, now: NOW });
+        // 显式放开单次上限，验证候选不够时删到候选用完、不扩到置顶。
+        const result = await reclaimSpace(root, { config, now: NOW, maxRemovals: 10 });
         assert.equal(result.removed, 2, '只删可删的两条');
         assert.equal(result.rows, 10, '仍高于目标 9，但不能再删置顶');
         const indexAfter = await readFile(join(root, 'INDEX.md'), 'utf8');

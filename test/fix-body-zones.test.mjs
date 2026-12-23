@@ -111,7 +111,7 @@ test('trash 时正文行真的从盘上删除', async () => {
         assert.ok(!index.includes('m-trash0000001'), 'INDEX 行必须删除');
         assert.ok(!faded.includes('m-trash0000001'), '正文行必须一起删除，不能留在盘上');
         assert.equal(parseBodyDocument(faded).length, 9, '其余 9 条保留');
-        assert.match(outcome.archive.reportLine, /删除 1/);
+        assert.match(outcome.archive.reportLine, /移入回收站 1/);
     }
     finally {
         await rm(root, { recursive: true, force: true });

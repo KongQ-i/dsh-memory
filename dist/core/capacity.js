@@ -3,36 +3,52 @@ import { createDecayPolicy } from "./decay.js";
 import { elapsedHours, epochMillis } from "./time.js";
 import { createTransitionGuard, guardTransitions } from "./transition-guard.js";
 /**
- * 单轮回收上限。
+ * 容量/冷区回收共享的单轮删除预算：`max(20, ceil(5% × memory_max_entries))`。
  *
- * 容量回收的量由「超限多少条」直接决定，正常情况下每轮只有个位数。但用户把
- * memory_max_entries 从 1800 改成 100 时，一次归档会一口气删掉 1700 条——
- * 配置写错的代价不该是不可逆的整库清空。按每轮 5%（至少 20 条）分批收敛，
- * 用户下个小时就能看到「库在快速变少」并改回配置。
+ * 总量回收与冷区回收（含满库缓冲）合计不得超过这个数，避免同一轮被两条通道各删一遍。
  */
-function maxTrashPerRound(config) {
+export function maxTrashPerRound(config) {
     return Math.max(20, Math.ceil(config.memory_max_entries * 0.05));
+}
+/** 候选排序：冷区优先 → 强度升序（最弱先走）→ 最久未强化 → id 兜底，保证分批稳定可复现。 */
+function rankEligible(entries, now, decay, config, zones, excludeIds) {
+    const ranked = [];
+    for (const entry of entries) {
+        if (entry.pin)
+            continue;
+        if (zones === 'faded' && entry.zone !== 'faded')
+            continue;
+        if (excludeIds?.has(entry.id) === true)
+            continue;
+        if (elapsedHours(now, entry.createdAt) < config.protect_hours)
+            continue;
+        const { strength } = decay.evaluate(entry, now);
+        if (!Number.isFinite(strength) || strength < 0 || strength > 1)
+            throw new RangeError('衰减策略必须返回 [0, 1] 范围的 R');
+        ranked.push({ entry, strength, zoneRank: entry.zone === 'faded' ? 0 : 1 });
+    }
+    ranked.sort((a, b) => a.zoneRank - b.zoneRank
+        || a.strength - b.strength
+        || epochMillis(a.entry.lastReinforcedAt) - epochMillis(b.entry.lastReinforcedAt)
+        || (a.entry.id < b.entry.id ? -1 : a.entry.id > b.entry.id ? 1 : 0));
+    return ranked;
+}
+function toTrashTransitions(picks) {
+    return picks.map(({ entry }) => ({ id: entry.id, kind: 'trash', before: entry, after: null }));
 }
 /**
  * 热区拥挤：hot 条数超过 index_max_rows 时，把最弱的一批降级到冷区。
  *
- * 注意移冷不减少总条数——总容量由 proposeCapacityTrash 负责。
+ * 注意移冷不减少总条数——总容量由 proposeCapacityTrash / proposeFadedTrim 负责。
+ * 单条本轮移冷/降级总数还会被 transition-guard 的 fade 熔断按额度分批执行。
  */
 export function proposeCrowdedTransitions(input) {
     const { config } = input;
     const hot = input.entries.filter(entry => entry.zone === 'hot');
     if (hot.length <= config.index_max_rows)
         return [];
-    const ranked = hot
-        .filter(entry => !entry.pin && elapsedHours(input.now, entry.createdAt) >= config.protect_hours)
-        .map(entry => {
-        const { strength } = input.decay.evaluate(entry, input.now);
-        if (!Number.isFinite(strength) || strength < 0 || strength > 1) {
-            throw new RangeError('衰减策略必须返回 [0, 1] 范围的 R');
-        }
-        return { entry, strength };
-    })
-        .sort((a, b) => a.strength - b.strength || epochMillis(a.entry.lastReinforcedAt) - epochMillis(b.entry.lastReinforcedAt))
+    const ranked = rankEligible(input.entries, input.now, input.decay, input.config, 'all')
+        .filter(item => item.entry.zone === 'hot')
         .slice(0, config.crowded_demote_rows);
     return ranked.map(({ entry }) => ({
         id: entry.id, kind: 'crowded', before: entry,
@@ -40,105 +56,72 @@ export function proposeCrowdedTransitions(input) {
     }));
 }
 /**
- * 总容量超限：INDEX 条数超过 memory_max_entries 时删除最弱的一批。
+ * 总容量超限：INDEX 条数超过 memory_max_entries 时回收最弱的一批。
  *
- * 这是唯一能真正压住总条数的通道：移冷只是换个区，条目还在。
- * 删除顺序刻意保守——先冷区（已经被判定为不值得常驻），再热区；
- * 同区内按衰减强度升序，置顶与保护期内的条目一律不动。
- * 每轮删多少由调用方按超限量给，实际删除量还会被 transition-guard 的 trash 熔断再压一次。
+ * 删除顺序刻意保守——先冷区（已经被判定为不值得常驻），再热区；同区内按衰减强度升序，
+ * 置顶与保护期内的条目一律不动。实际删除量受 `budget`（与冷区回收共享的单轮预算）约束；
+ * 容量回收不经过 transition-guard 的自然删除熔断。
  */
 export function proposeCapacityTrash(input) {
     const { config } = input;
     const overTotal = input.entries.length - config.memory_max_entries;
     if (overTotal <= 0)
         return [];
-    const candidates = input.entries
-        .filter(entry => !entry.pin && elapsedHours(input.now, entry.createdAt) >= config.protect_hours)
-        // 冷区优先：zone 排序把 faded 放前面，再按强度升序。
-        .map(entry => {
-        const { strength } = input.decay.evaluate(entry, input.now);
-        if (!Number.isFinite(strength) || strength < 0 || strength > 1) {
-            throw new RangeError('衰减策略必须返回 [0, 1] 范围的 R');
-        }
-        return { entry, strength, zoneRank: entry.zone === 'faded' ? 0 : 1 };
-    })
-        .sort((a, b) => a.zoneRank - b.zoneRank
-        || a.strength - b.strength
-        || epochMillis(a.entry.lastReinforcedAt) - epochMillis(b.entry.lastReinforcedAt))
-        .slice(0, Math.min(overTotal, maxTrashPerRound(config)));
-    return candidates.map(({ entry }) => ({
-        id: entry.id, kind: 'trash', before: entry, after: null,
-    }));
-}
-/** 两路容量提案合并后统一过熔断。 */
-export function proposeCapacityTransitions(input) {
-    return [
-        ...proposeCrowdedTransitions(input),
-        ...proposeCapacityTrash(input),
-        ...proposeFadedTrim(input),
-    ];
+    const limit = Math.max(0, Math.floor(input.budget ?? maxTrashPerRound(config)));
+    if (limit === 0)
+        return [];
+    const picks = rankEligible(input.entries, input.now, input.decay, input.config, 'all', input.excludeIds)
+        .slice(0, Math.min(overTotal, limit));
+    return toTrashTransitions(picks);
 }
 /**
- * 冷区上限：faded 条数超过 faded_max_lines 时回收最弱的一批。
+ * 冷区回收：faded 条数超过 faded_max_lines，或库恰好顶到总容量上限时回收最弱的冷条目。
  *
- * 总容量回收只在**超过** memory_max_entries 时才动手（删到上限以下等于无故丢数据），
- * 所以库正好停在上限时既进不来也删不掉——需要另一条出口。冷区本来就是
- * 「已经被判定为不值得常驻」的那批（见 proposeCapacityTrash 注释），给它一个上限
- * 等于让最老的记忆自然淘汰：库越满，冷区越先被压回去，新记忆才有位置。
+ * - 冷区超上限：删到 faded_max_lines 为止。
+ * - 满库临界（entries.length >= memory_max_entries）：按容量约 5% 腾出可写缓冲
+ *   `max(1, ceil(5% × memory_max_entries))` 条（受单轮预算限制），让 admissionPaused=false。
+ *   只动未置顶、过保护期的冷区条目；全置顶/全保护期时一条不删，如实保持暂停。
  *
- * 与总容量删除同口径：置顶与保护期内的一律不动。
+ * 置顶与保护期内一律不动；与总容量回收共享调用方传入的 `budget`（剩余额度）。
  */
 export function proposeFadedTrim(input) {
     const { config } = input;
-    const faded = input.entries.filter(entry => entry.zone === 'faded');
-    const over = faded.length - config.faded_max_lines;
-    if (over <= 0)
+    const limit = Math.max(0, Math.floor(input.budget ?? maxTrashPerRound(config)));
+    if (limit === 0)
         return [];
-    return faded
-        .filter(entry => !entry.pin && elapsedHours(input.now, entry.createdAt) >= config.protect_hours)
-        .map(entry => {
-        const { strength } = input.decay.evaluate(entry, input.now);
-        if (!Number.isFinite(strength) || strength < 0 || strength > 1) {
-            throw new RangeError('衰减策略必须返回 [0, 1] 范围的 R');
-        }
-        return { entry, strength };
-    })
-        .sort((a, b) => a.strength - b.strength || epochMillis(a.entry.lastReinforcedAt) - epochMillis(b.entry.lastReinforcedAt))
-        .slice(0, Math.min(over, maxTrashPerRound(config)))
-        .map(({ entry }) => ({ id: entry.id, kind: 'trash', before: entry, after: null }));
+    const fadedCount = input.entries.filter(entry => entry.zone === 'faded').length;
+    const over = fadedCount - config.faded_max_lines;
+    let need = Math.max(0, over);
+    if (input.entries.length >= config.memory_max_entries) {
+        const buffer = Math.max(1, Math.min(maxTrashPerRound(config), Math.ceil(config.memory_max_entries * 0.05)));
+        need = Math.max(need, input.entries.length - config.memory_max_entries + buffer);
+    }
+    if (need <= 0)
+        return [];
+    const picks = rankEligible(input.entries, input.now, input.decay, input.config, 'faded', input.excludeIds)
+        .slice(0, Math.min(need, limit));
+    return toTrashTransitions(picks);
 }
-/**
- * 把容量删除落到条目上。
- *
- * 容量删除**不走** transition-guard 的 trash 熔断：熔断是防「衰减策略写错导致批量误删」，
- * 而容量删除的量由超限条数直接决定（删到正好等于 memory_max_entries 为止），
- * 本身就有界；再过一次熔断会让小库（冷区少、fuse 额度不足 1 条）永远删不动，
- * 总容量上限形同虚设。降级（fade/crowded）仍然要过熔断。
- */
-function applyCapacityTrash(entries, now, decay, config) {
-    const removed = new Set();
-    const transitions = [];
-    // 顺序执行，不能并行提议：容量删除本身会把冷区削下去，若两路都按「删除前」的
-    // 集合各算一遍，同一批记忆会被多删一次（删到上限以下）。
-    const capacityTransitions = proposeCapacityTrash({ entries, now, decay, config });
-    for (const transition of capacityTransitions) {
-        removed.add(transition.id);
-        transitions.push(transition);
-    }
-    const afterCapacity = capacityTransitions.length === 0
-        ? entries
-        : entries.filter(entry => !removed.has(entry.id));
-    // 冷区上限在容量删除之后再判一次：只有仍然超限才继续回收。
-    for (const transition of proposeFadedTrim({ entries: afterCapacity, now, decay, config })) {
-        removed.add(transition.id);
-        transitions.push(transition);
-    }
-    if (transitions.length === 0)
-        return { entries, transitions: [] };
-    return {
-        entries: entries.filter(entry => !removed.has(entry.id)),
-        transitions,
-    };
+/** 容量三路提案（拥挤降级 → 总量回收 → 冷区/满库回收）顺序执行并共享单轮删除预算。 */
+export function proposeCapacityTransitions(input) {
+    const budget = maxTrashPerRound(input.config);
+    const crowded = proposeCrowdedTransitions(input);
+    const demoted = new Map(crowded.map(change => [change.id, change.after]));
+    const afterDemote = crowded.length === 0
+        ? input.entries
+        : input.entries.map(entry => demoted.get(entry.id) ?? entry);
+    const capacityTrash = proposeCapacityTrash({
+        entries: afterDemote, now: input.now, decay: input.decay, config: input.config, budget,
+    });
+    const removed = new Set(capacityTrash.map(change => change.id));
+    const afterCapacity = capacityTrash.length === 0
+        ? afterDemote
+        : afterDemote.filter(entry => !removed.has(entry.id));
+    const fadedTrim = proposeFadedTrim({
+        entries: afterCapacity, now: input.now, decay: input.decay, config: input.config,
+        budget: Math.max(0, budget - capacityTrash.length),
+    });
+    return [...crowded, ...capacityTrash, ...fadedTrim];
 }
 export function planCapacity(input) {
     epochMillis(input.now);
@@ -147,23 +130,35 @@ export function planCapacity(input) {
         throw new Error('INDEX 含重复 id');
     const config = resolveConfig(input.config);
     const hotRows = input.entries.filter(entry => entry.zone === 'hot').length;
-    const overTotal = input.entries.length >= config.memory_max_entries;
-    if (!input.clockStable || (hotRows <= config.index_max_rows && !overTotal)) {
+    const atOrOverTotal = input.entries.length >= config.memory_max_entries;
+    if (!input.clockStable || (hotRows <= config.index_max_rows && !atOrOverTotal)) {
         return {
             entries: input.entries, transitions: [], hotRows,
-            admissionPaused: hotRows > config.index_max_rows || overTotal,
+            admissionPaused: hotRows > config.index_max_rows || atOrOverTotal,
             warning: input.clockStable ? null : 'clock-warn',
         };
     }
     const decay = input.decay ?? createDecayPolicy(config);
-    // 先降级（过熔断），再按降级后的结果做容量删除。
+    // 先降级（过移冷熔断），再按降级后的结果做容量回收（共享单轮预算）。
     const crowded = proposeCrowdedTransitions({ entries: input.entries, now: input.now, config, decay });
     const guarded = guardTransitions(input.entries, crowded, input.guard ?? createTransitionGuard(config));
     const demoted = new Map(guarded.transitions.map(transition => [transition.id, transition.after]));
     const afterDemote = input.entries.map(entry => demoted.get(entry.id) ?? entry);
-    const trash = applyCapacityTrash(afterDemote, input.now, decay, config);
-    const transitions = [...guarded.transitions, ...trash.transitions];
-    const entries = trash.entries;
+    const budget = maxTrashPerRound(config);
+    const capacityTrash = proposeCapacityTrash({
+        entries: afterDemote, now: input.now, decay, config, budget,
+    });
+    const removed = new Set(capacityTrash.map(transition => transition.id));
+    const afterCapacity = capacityTrash.length === 0
+        ? afterDemote
+        : afterDemote.filter(entry => !removed.has(entry.id));
+    const fadedTrim = proposeFadedTrim({
+        entries: afterCapacity, now: input.now, decay, config,
+        budget: Math.max(0, budget - capacityTrash.length),
+    });
+    const allRemoved = new Set([...removed, ...fadedTrim.map(transition => transition.id)]);
+    const entries = afterDemote.filter(entry => !allRemoved.has(entry.id));
+    const transitions = [...guarded.transitions, ...capacityTrash, ...fadedTrim];
     const remainingHotRows = entries.filter(entry => entry.zone === 'hot').length;
     return {
         entries, transitions, hotRows: remainingHotRows,

@@ -2,6 +2,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 export declare const STATUS_PATH = "/plugins/dsh-memory/status";
 export declare const CONFIG_PATH = "/plugins/dsh-memory/config";
 export declare const RECLAIM_PATH = "/plugins/dsh-memory/reclaim";
+export declare const TELEMETRY_PATH = "/plugins/dsh-memory/telemetry";
+export declare const ENTRY_PATH = "/plugins/dsh-memory/entry";
 export interface MemoryPluginConfig {
     /** 专属记忆根目录；默认 `~/.dsh/memory`。 */
     readonly memory_root?: string;

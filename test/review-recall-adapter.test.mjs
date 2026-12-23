@@ -556,7 +556,10 @@ test('B6 自动侧端到端：时间窗外 ×0.85 跌破门槛的合格候选仍
     assert.ok(directHit.score < config.recall_threshold);
 
     // 自动注入路径经 harness：只信任共享入口返回顺序，不得再按乘后 score 二次过滤。
-    const handler = mountPluginObject(createFileRecallPlugin(root, config));
+    // 这里的 B6 契约是旧 harness「共享入口返回的合格候选不能再按乘后 score 二次过滤」；
+    // 2.6 默认走 associative 高置信门控（medium 可不自动注入，留给第二段工具），
+    // 因此用 associative:false 验证兼容旧通路，避免把新精度策略误判为时间二次过滤。
+    const handler = mountPluginObject(createFileRecallPlugin(root, config, { associative: false }));
     const { output } = await runPreStep(handler, {
       messages: [userMsg(query, 'c-time')],
       derive: () => [],

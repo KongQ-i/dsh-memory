@@ -196,13 +196,13 @@ test('/reclaim 合法请求真的驱动 reclaimSpace（返回值原样透传）'
 
         assert.equal(res.statusCode, 200, res.body);
         assert.equal(res.json.ok, true);
-        // 只回契约里的字段，且 skipped 只在实现给出时出现。
+        // 只回契约里的字段（含 2.6 的回收站总数 trashed），且 skipped 只在实现给出时出现。
         assert.deepEqual(
             Object.keys(res.json).sort(),
-            ['ok', 'merged', 'removed', 'rows', 'capacity', ...(res.json.skipped === undefined ? [] : ['skipped'])].sort(),
+            ['ok', 'merged', 'removed', 'trashed', 'rows', 'capacity', ...(res.json.skipped === undefined ? [] : ['skipped'])].sort(),
         );
         if (res.json.skipped === undefined) {
-            for (const key of ['merged', 'removed', 'rows', 'capacity']) {
+            for (const key of ['merged', 'removed', 'trashed', 'rows', 'capacity']) {
                 assert.equal(typeof res.json[key], 'number', `${key} 必须是数字`);
             }
         }

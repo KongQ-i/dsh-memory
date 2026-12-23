@@ -10,6 +10,7 @@ import type { Hit, IndexEntry, StateTransition, UtcInstant } from '../contracts.
 import { createDecayPolicy } from './decay.ts';
 import type { DecayPolicy } from './decay.ts';
 import { planHour } from './plan-hour.ts';
+import type { TrashDisposition } from './plan-hour.ts';
 import { aggregateHits } from './reinforcement.ts';
 import { createTransitionGuard } from './transition-guard.ts';
 import type { TransitionGuard } from './transition-guard.ts';
@@ -50,6 +51,8 @@ export interface HourlyArchive {
   };
   /** 本轮实际生效的状态流转；归档层据此搬正文（移冷）与删正文（trash）。 */
   readonly transitions: readonly StateTransition[];
+  /** 被移入回收站的条目 id → 原因，归档层据此写入回收站与逐条审计。 */
+  readonly trashReasons: ReadonlyMap<string, TrashDisposition>;
 }
 
 const ZERO_COUNTS: ArchiveCounts = {
@@ -115,15 +118,19 @@ export function planHourlyArchive(input: HourlyArchiveInput): HourlyArchive {
   const transitionCounts = countTransitions(plan.transitions);
   const hot = plan.entries.filter(entry => entry.zone === 'hot').length;
   const faded = plan.entries.length - hot;
-  const reportLine = [
+  const reportParts = [
     formatArchiveHour(input.hour, config.display_timezone),
     `新增 ${counts.created} 更新 ${counts.updated} 冲突 ${counts.conflicted} `
       + `候选 ${transitionCounts.candidates} 移冷 ${transitionCounts.fadedOut} `
-      + `复活 ${transitionCounts.revived} 删除 ${transitionCounts.trashed}`,
+      + `复活 ${transitionCounts.revived} 移入回收站 ${transitionCounts.trashed}`,
     `热 ${hot} 冷 ${faded}`,
     `pending ${counts.pendingRows}`,
     `gap ${counts.gapHours}`,
-  ].join(' | ');
+  ];
+  // 熔断/时钟告警必须写进报告正文：之前 warning 只在返回对象里，报告与日志都看不到。
+  if (plan.warning !== null)
+    reportParts.push(plan.warning);
+  const reportLine = reportParts.join(' | ');
   return {
     entries: plan.entries,
     reportLine,
@@ -135,5 +142,6 @@ export function planHourlyArchive(input: HourlyArchiveInput): HourlyArchive {
     transitionCounts,
     // 归档层要靠它决定正文怎么搬、怎么删（移冷搬行、trash 删行）。
     transitions: plan.transitions,
+    trashReasons: plan.trashReasons,
   };
 }

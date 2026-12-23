@@ -82,9 +82,11 @@ test('库正好停在总容量上时仍有出口，不会永久冻结', () => {
     assert.deepEqual(proposeCapacityTrash({ entries, now: NOW, decay, config }), []);
 });
 
-test('总量回收与冷区回收顺序执行，不会多删', () => {
+test('总量回收与冷区回收顺序执行，不会多删（超量 2 条 + 满库缓冲 1 条）', () => {
     const config = resolveConfig({ memory_max_entries: 5, faded_max_lines: 4, protect_hours: 0 });
     // 7 条：超总量 2，且冷区 6 条超冷区上限 2。两路若各按删除前集合算会删 4 条。
+    // 2.6.0：总量回收删 2 后恰好停在满库（5 条），再从冷区回收最多 1 条腾出满库缓冲，
+    // 使 admissionPaused=false；全轮仍远低于单轮预算 20，不会多删。
     const entries = [
         entry('h1', 'hot', 10),
         entry('f1', 'faded', 900),
@@ -95,9 +97,10 @@ test('总量回收与冷区回收顺序执行，不会多删', () => {
         entry('f6', 'faded', 400),
     ];
     const plan = planCapacity({ entries, now: NOW, clockStable: true, config });
-    assert.equal(plan.transitions.length, 2, '只该删到总容量为止');
-    assert.equal(plan.entries.length, 5);
-    assert.deepEqual(plan.transitions.map(t => t.id).sort(), ['f1', 'f2']);
+    assert.equal(plan.transitions.length, 3, '超出 2 条 + 满库缓冲 1 条');
+    assert.equal(plan.entries.length, 4);
+    assert.deepEqual(plan.transitions.map(t => t.id).sort(), ['f1', 'f2', 'f3']);
+    assert.equal(plan.admissionPaused, false, '腾出缓冲后不再暂停准入');
 });
 
 test('更新已有记忆不会抹掉置顶', () => {

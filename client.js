@@ -25,13 +25,17 @@ window.__ModuleLoader__.load({
     const PICK_URL = '/plugins/dsh-memory/pick-folder';
     // 整合并清理：容量告急时让宿主合并相似记忆、清掉冗余，腾出 target_free_ratio 的余量。
     const RECLAIM_URL = '/plugins/dsh-memory/reclaim';
+    // 调用追踪：按对话轮次读取记忆归属 Token 遥测（只读同源 GET）。
+    const TELEMETRY_URL = '/plugins/dsh-memory/telemetry';
+    // 关联记忆详情：点击调用追踪里的记忆编号时，按需只读该条完整内容。
+    const ENTRY_URL = '/plugins/dsh-memory/entry';
     // 容量档位：宿主 /status 的 capacity.tiers 没上线时的兜底，也是分段控件的档位来源。
     const CAP_TIERS = [1000, 1800, 2600, 3400, 4200];
     const PANEL_ID = 'memory';
     const VIEW_KEY = 'dsh-memory.view';
     const TL_DAYS = 3;
     // 自身版本随 package.json 一起升；更新检查只读 GitHub 的 latest release，不接触任何记忆或配置数据。
-    const PLUGIN_VERSION = '2.5.0';
+    const PLUGIN_VERSION = '2.7.0';
     const UPDATE_API_URL = 'https://api.github.com/repos/KongQ-i/dsh-memory/releases/latest';
     const UPDATE_RELEASE_PREFIX = 'https://github.com/KongQ-i/dsh-memory/releases/';
     const UPDATE_CACHE_KEY = 'dsh-memory.update.v1';
@@ -121,7 +125,9 @@ window.__ModuleLoader__.load({
     bentoCal: '记忆日历', calLess: '少', calMore: '多', calNone: '未记录',
         capLowTitle: '剩余容量不足 5%，新记忆将排队等待',
         capReclaim: '整合并清理', capReclaiming: '清理中…',
-        capReclaimDone: '已整合 {merged} 条、清理 {removed} 条',
+        capReclaimDone: '已整合 {merged} 条，移入回收站 {trashed} 条',
+        capReclaimPartial: '已整合 {merged} 条；剩余清理未完成，请稍后重试',
+        capReclaimBusy: '正在清理中，请稍后重试',
         capReclaimFailed: '清理失败，请稍后重试',
         capGrowTo: '扩充到 {n}', capMax: '已是最高档',
         clearSearch: '清除搜索', copyPath: '复制路径', copied: '已复制', noPinned: '暂无置顶',
@@ -135,7 +141,37 @@ window.__ModuleLoader__.load({
         idxExpand: '展开全文', idxCollapse: '收起',
         updateAvailable: '发现新版本 {version}', updateReleaseTitle: '在 GitHub 查看此次发布',
         updateCheck: '检查更新', updateChecking: '检查更新中…', updateLatest: '已是最新 {version}',
-        updateFailed: '更新检查失败，点击重试', updateLater: '稍后', updateView: '查看更新'
+        updateFailed: '更新检查失败，点击重试', updateLater: '稍后', updateView: '查看更新',
+        // 调用追踪（2.6.0）
+        trTitle: '调用追踪',
+        trRangeLabel: '统计范围',
+        trToday: '今天', tr7d: '近 7 天', tr30d: '近 30 天',
+        trKpiTurns: '已追踪轮次', trKpiTokens: '记忆 Token 合计（估算）', trKpiOver: '超 {n} 轮次',
+        trFilterLabel: '调用类型', trFilterAll: '全部', trFilterAuto: '自动联想', trFilterTools: '按需工具', trFilterOver: '超阈值',
+        trKindAuto: '自动联想', trKindRecall: '召回工具', trKindRead: '深读', trKindAck: '回执', trKindLogs: '日志查询', trKindOther: '其他',
+        trLegendLabel: '调用类型图例',
+        trChartHeading: '每轮记忆 Token', trChartLabel: '每轮记忆 Token 趋势柱',
+        trBarAria: '{time}，{tokens} Token，{alert}，{decision}。{parts}',
+        trBarPart: '{label} {n} Token',
+        trAlertNone: '正常', trAlertOver: '超过 {n}',
+        trAlertAriaNone: '正常：{scope}不超过 {n} Token',
+        trAlertAriaWarn: '告警：{scope}超过 {n} Token',
+        trAlertAriaDanger: '严重告警：{scope}超过 {n} Token',
+        trScopeTurn: '本轮', trScopeCall: '本次调用',
+        trDecInjected: '已注入', trDecZero: '0 · 未注入', trDecSkipped: '已跳过', trDecNone: '未触发', trDecToolOnly: '仅工具', trDecError: '出错',
+        trStatusCompleted: '已完成', trStatusActive: '进行中', trStatusAborted: '已中断', trStatusUnknown: '状态未知',
+        trNoCalls: '无调用', trReturned: '返回 {n} 条',
+        trListTitle: '最近对话', trListCount: '共 {n} 轮',
+        trDetailTitle: '逐次调用', trCallCount: '{n} 次',
+        trOffset: '偏移', trDuration: '耗时', trCountLabel: '条数',
+        trFlagMore: '还有更多', trFlagTruncated: '已截断', trFlagDegraded: '已降级',
+        trIdsLabel: '关联记忆', trNoCallsDetail: '本轮没有记录到记忆调用。',
+        trOpenMemoryAria: '查看记忆 {id}', trMemoryTitle: '记忆内容', trMemoryLoading: '正在读取记忆…',
+        trMemoryMissing: '这条记忆已不存在或已被移除。', trMemoryFailed: '读取记忆失败，请重试。',
+        trMemoryReason: '理由', trMemoryRegionAria: '记忆 {id} 的内容',
+        trLoadMore: '加载更多', trLoadFailed: '无法读取调用记录，请稍后重试。', trLoadMoreFailed: '加载更多失败，请重试。',
+        trEmptyTitle: '还没有调用记录', trEmptyBody: '使用自动联想或记忆工具后，调用会按对话轮次出现在这里。',
+        trFilterEmptyTitle: '没有符合条件的轮次', trFilterEmptyBody: '换个时间范围或筛选条件看看。'
       },
       en: {
         label: 'Memory',
@@ -214,7 +250,9 @@ window.__ModuleLoader__.load({
     bentoCal: 'Memory calendar', calLess: 'Less', calMore: 'More', calNone: 'No record',
         capLowTitle: 'Under 5% capacity left — new memories will queue',
         capReclaim: 'Merge & clean', capReclaiming: 'Cleaning…',
-        capReclaimDone: 'Merged {merged}, removed {removed}',
+        capReclaimDone: 'Merged {merged}; moved {trashed} to recycle bin',
+        capReclaimPartial: 'Merged {merged}; remaining cleanup incomplete, retry later',
+        capReclaimBusy: 'Cleanup is already in progress; retry shortly',
         capReclaimFailed: 'Cleanup failed; please retry',
         capGrowTo: 'Raise to {n}', capMax: 'Already at max',
         clearSearch: 'Clear search', copyPath: 'Copy path', copied: 'Copied', noPinned: 'No pinned memories',
@@ -228,7 +266,37 @@ window.__ModuleLoader__.load({
         idxExpand: 'Show full summary', idxCollapse: 'Collapse',
         updateAvailable: 'Update available {version}', updateReleaseTitle: 'View this release on GitHub',
         updateCheck: 'Check for updates', updateChecking: 'Checking for updates…', updateLatest: 'Up to date {version}',
-        updateFailed: 'Update check failed, click to retry', updateLater: 'Later', updateView: 'View update'
+        updateFailed: 'Update check failed, click to retry', updateLater: 'Later', updateView: 'View update',
+        // Call trace (2.6.0)
+        trTitle: 'Call trace',
+        trRangeLabel: 'Range',
+        trToday: 'Today', tr7d: 'Last 7 days', tr30d: 'Last 30 days',
+        trKpiTurns: 'Tracked turns', trKpiTokens: 'Memory tokens (estimated)', trKpiOver: 'Turns over {n}',
+        trFilterLabel: 'Call type', trFilterAll: 'All', trFilterAuto: 'Auto recall', trFilterTools: 'On-demand tools', trFilterOver: 'Over threshold',
+        trKindAuto: 'Auto recall', trKindRecall: 'Recall tool', trKindRead: 'Deep read', trKindAck: 'Receipt', trKindLogs: 'Log query', trKindOther: 'Other',
+        trLegendLabel: 'Call type legend',
+        trChartHeading: 'Memory tokens per turn', trChartLabel: 'Per-turn memory token bars',
+        trBarAria: '{time}, {tokens} tokens, {alert}, {decision}. {parts}',
+        trBarPart: '{label} {n} tokens',
+        trAlertNone: 'Normal', trAlertOver: 'Over {n}',
+        trAlertAriaNone: 'Normal: {scope} within {n} tokens',
+        trAlertAriaWarn: 'Warning: {scope} over {n} tokens',
+        trAlertAriaDanger: 'Critical: {scope} over {n} tokens',
+        trScopeTurn: 'this turn', trScopeCall: 'this call',
+        trDecInjected: 'Injected', trDecZero: '0 · not injected', trDecSkipped: 'Skipped', trDecNone: 'Not triggered', trDecToolOnly: 'Tools only', trDecError: 'Error',
+        trStatusCompleted: 'Completed', trStatusActive: 'Active', trStatusAborted: 'Aborted', trStatusUnknown: 'Unknown status',
+        trNoCalls: 'No calls', trReturned: '{n} returned',
+        trListTitle: 'Recent turns', trListCount: '{n} turns',
+        trDetailTitle: 'Calls', trCallCount: '{n} calls',
+        trOffset: 'Offset', trDuration: 'Duration', trCountLabel: 'Items',
+        trFlagMore: 'Has more', trFlagTruncated: 'Truncated', trFlagDegraded: 'Degraded',
+        trIdsLabel: 'Linked memories', trNoCallsDetail: 'No memory calls were recorded for this turn.',
+        trOpenMemoryAria: 'View memory {id}', trMemoryTitle: 'Memory', trMemoryLoading: 'Loading memory…',
+        trMemoryMissing: 'This memory no longer exists or was removed.', trMemoryFailed: 'Could not load this memory. Please try again.',
+        trMemoryReason: 'Reason', trMemoryRegionAria: 'Content of memory {id}',
+        trLoadMore: 'Load more', trLoadFailed: 'Could not read call records. Please try again.', trLoadMoreFailed: 'Could not load more. Please try again.',
+        trEmptyTitle: 'No call records yet', trEmptyBody: 'Calls will appear here by turn once auto recall or memory tools run.',
+        trFilterEmptyTitle: 'No matching turns', trFilterEmptyBody: 'Try a different time range or filter.'
       }
     };
     let UI = DICT.zh;
@@ -2340,6 +2408,367 @@ window.__ModuleLoader__.load({
 .dmxb-ring .fg { transition: stroke-dashoffset .5s cubic-bezier(.2,.8,.2,1), stroke .2s; }
 /* 状态徽标：hover 行时微微提亮，呼应整行可点 */
 .dmxb-idx-row:hover .dmxb-badge, .dmxb-idx-row[aria-selected="true"] .dmxb-badge { filter: brightness(1.08); }
+
+/* ═══ 调用追踪（2.6.0）：沿用 .dmxb 五主题变量，不引用外部 --color-* ═══ */
+.dmxb {
+  /* 记忆调用分类色：自动联想 / 召回工具 / 深读 / 回执 / 日志查询 */
+  --tr-auto: #2563eb;
+  --tr-recall: #0f766e;
+  --tr-read: #7c3aed;
+  --tr-ack: #be185d;
+  --tr-logs: #b45309;
+  --tr-other: #5d6577;
+  --tr-plot-h: 148px;
+  --tr-rail: 46px;
+  --tr-gap: 8px;
+}
+.dmxb[data-theme="linear"] {
+  --tr-auto: #7aa2ff; --tr-recall: #4fd1b5; --tr-read: #b79cff; --tr-ack: #ff8fb8; --tr-logs: #ffb86b; --tr-other: #9aa0a9;
+}
+.dmxb[data-theme="vercel"] {
+  --tr-auto: #0068d6; --tr-recall: #0f766e; --tr-read: #6d28d9; --tr-ack: #be185d; --tr-logs: #b45309; --tr-other: #666666;
+}
+.dmxb[data-theme="raycast"] {
+  --tr-auto: #6cb6ff; --tr-recall: #58d6b0; --tr-read: #b8a1ff; --tr-ack: #ff8fba; --tr-logs: #ffc167; --tr-other: #9c9c9d;
+}
+.dmxb[data-theme="sentry"] {
+  --tr-auto: #8ab4ff; --tr-recall: #6fe0c0; --tr-read: #c4adff; --tr-ack: #ff9cc8; --tr-logs: #ffc47a; --tr-other: #a99fc4;
+}
+.dmxb-trace {
+  container: dmxb-trace / inline-size;
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 18px 20px 20px; min-width: 0;
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+}
+.dmxb-trace:hover { transform: none; box-shadow: var(--card-shadow); border-color: var(--card-line); }
+.dmxb-trace button { font: inherit; }
+.dmxb-tr-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; min-width: 0; }
+.dmxb-tr-title { margin: 0; font-size: 17px; line-height: 1.3; font-weight: 650; letter-spacing: -.015em; color: var(--ink); }
+.dmxb-tr-headctl { margin-left: auto; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
+.dmxb-tr-seg { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--r-sm); background: var(--track); border: 1px solid var(--hair-soft); min-width: 0; }
+.dmxb-tr-segbtn {
+  appearance: none; -webkit-appearance: none; border: 0; background: transparent; color: var(--ink-dim);
+  font-size: 12px; line-height: 1.2; font-weight: 550; min-height: 30px; padding: 0 11px;
+  border-radius: calc(var(--r-sm) - 2px); white-space: nowrap; cursor: pointer;
+  transition: background .16s cubic-bezier(.2,.8,.2,1), color .16s cubic-bezier(.2,.8,.2,1);
+}
+.dmxb-tr-segbtn:hover { color: var(--ink); }
+.dmxb-tr-segbtn[aria-pressed="true"] { background: var(--ink); color: var(--card); }
+.dmxb-tr-refresh { min-height: 36px; }
+.dmxb-tr-kpis { margin: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; min-width: 0; }
+.dmxb-tr-kpi {
+  min-width: 0; margin: 0; padding: 10px 12px; display: flex; flex-direction: column; gap: 3px;
+  border: 1px solid var(--hair-soft); border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 3%, transparent);
+}
+.dmxb-tr-kpi[data-alert="warn"] { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 46%, transparent); }
+.dmxb-tr-kpi[data-alert="danger"] { background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 46%, transparent); }
+.dmxb-tr-klabel { font-size: 12px; line-height: 1.4; font-weight: 500; color: var(--ink-dim); overflow-wrap: anywhere; }
+.dmxb-tr-kpi[data-alert="warn"] .dmxb-tr-klabel { color: var(--warn-ink); }
+.dmxb-tr-kpi[data-alert="danger"] .dmxb-tr-klabel { color: var(--danger-ink); }
+.dmxb-tr-kvalue { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 5px; min-width: 0; }
+.dmxb-tr-knum {
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  font-size: 22px; font-weight: 650; line-height: 1.15; letter-spacing: -.02em;
+  font-variant-numeric: tabular-nums; color: var(--ink); overflow-wrap: anywhere;
+}
+.dmxb-tr-kpi[data-alert="warn"] .dmxb-tr-knum { color: var(--warn-ink); }
+.dmxb-tr-kpi[data-alert="danger"] .dmxb-tr-knum { color: var(--danger-ink); }
+.dmxb-tr-kunit { font-size: 12px; color: var(--ink-dim); }
+.dmxb-tr-kpi[data-alert="warn"] .dmxb-tr-kunit { color: var(--warn-ink); }
+.dmxb-tr-kpi[data-alert="danger"] .dmxb-tr-kunit { color: var(--danger-ink); }
+.dmxb-tr-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.dmxb-tr-chipbtn {
+  appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; gap: 6px;
+  min-height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--btn-line);
+  background: var(--card); color: var(--ink-dim); font-size: 12px; line-height: 1.2; font-weight: 500;
+  cursor: pointer; white-space: nowrap;
+  transition: background .16s cubic-bezier(.2,.8,.2,1), border-color .16s, color .16s;
+}
+.dmxb-tr-chipbtn:hover { color: var(--ink); border-color: var(--card-line-hover); }
+.dmxb-tr-chipbtn[aria-pressed="true"] { background: var(--ink); color: var(--card); border-color: var(--ink); }
+.dmxb-tr-chipn {
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 12px; line-height: 1; padding: 2px 6px; border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 8%, transparent); color: inherit; font-variant-numeric: tabular-nums;
+}
+.dmxb-tr-chipbtn[aria-pressed="true"] .dmxb-tr-chipn { background: color-mix(in srgb, var(--card) 22%, transparent); }
+.dmxb-tr-trend { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.dmxb-tr-chead { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 14px; min-width: 0; }
+.dmxb-tr-sub { margin: 0; font-size: 14px; line-height: 1.35; font-weight: 650; letter-spacing: -.005em; color: var(--ink); }
+.dmxb-tr-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
+.dmxb-tr-legitem { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; line-height: 1.4; color: var(--ink-dim); white-space: nowrap; }
+.dmxb-tr-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 3px; flex: none; background: var(--tr-other); }
+.dmxb-tr-swatch[data-kind="auto_recall"], .dmxb-tr-barseg[data-kind="auto_recall"] { background: var(--tr-auto); }
+.dmxb-tr-swatch[data-kind="tool_recall"], .dmxb-tr-barseg[data-kind="tool_recall"] { background: var(--tr-recall); }
+.dmxb-tr-swatch[data-kind="tool_read"], .dmxb-tr-barseg[data-kind="tool_read"] { background: var(--tr-read); }
+.dmxb-tr-swatch[data-kind="tool_ack"], .dmxb-tr-barseg[data-kind="tool_ack"] { background: var(--tr-ack); }
+.dmxb-tr-swatch[data-kind="tool_logs"], .dmxb-tr-barseg[data-kind="tool_logs"] { background: var(--tr-logs); }
+.dmxb-tr-swatch[data-kind="other"], .dmxb-tr-barseg[data-kind="other"] { background: var(--tr-other); }
+.dmxb-tr-readout {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; min-height: 38px; min-width: 0;
+  padding: 7px 10px; border-radius: var(--r-sm); background: var(--track); border: 1px solid var(--hair-soft);
+  font-size: 13px; line-height: 1.4; color: var(--ink-dim);
+}
+.dmxb-tr-ro-when { display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap; }
+.dmxb-tr-ro-when time { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.dmxb-tr-sess {
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 12px; line-height: 1.35; color: var(--ink-faint); letter-spacing: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.dmxb-tr-ro-total {
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 14px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.dmxb-tr-ro-part { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; font-size: 12px; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.dmxb-tr-dec {
+  display: inline-flex; align-items: center; min-height: 22px; padding: 1px 7px; border-radius: 6px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink-dim);
+  font-size: 12px; line-height: 1.3; font-weight: 600; white-space: nowrap; flex: none;
+}
+.dmxb-tr-dec[data-decision="zero"] { background: var(--ok-soft); color: var(--ok-ink); }
+.dmxb-tr-dec[data-decision="error"] { background: var(--danger-soft); color: var(--danger-ink); }
+.dmxb-tr-chip {
+  display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 1px 8px;
+  border-radius: 999px; border: 1px solid var(--hair); background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: var(--ink-dim); font-size: 12px; line-height: 1.3; font-weight: 600; white-space: nowrap; flex: none;
+}
+.dmxb-tr-chip svg { width: 12px; height: 12px; flex: none; display: block; }
+.dmxb-tr-alert[data-alert="warn"] { color: var(--warn-ink); background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 52%, transparent); }
+.dmxb-tr-alert[data-alert="danger"] { color: var(--danger-ink); background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 52%, transparent); }
+.dmxb-tr-plot { display: grid; grid-template-columns: var(--tr-rail) minmax(0, 1fr); column-gap: var(--tr-gap); align-items: start; min-width: 0; }
+.dmxb-tr-rail { position: relative; height: var(--tr-plot-h); min-width: 0; overflow: visible; }
+.dmxb-tr-tick {
+  position: absolute; right: 0; transform: translateY(50%);
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 12px; line-height: 1.2; color: var(--ink-dim); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.dmxb-tr-tick.is-zero { transform: translateY(35%); }
+.dmxb-tr-scroll {
+  min-width: 0; height: calc(var(--tr-plot-h) + 10px); padding-bottom: 10px;
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
+  scrollbar-width: thin; scrollbar-color: var(--hair-strong) transparent;
+}
+.dmxb-tr-scroll::-webkit-scrollbar { height: 6px; }
+.dmxb-tr-scroll::-webkit-scrollbar-thumb { background: var(--hair-strong); border-radius: 3px; }
+.dmxb-tr-scroll::-webkit-scrollbar-track { background: transparent; }
+.dmxb-tr-area { position: relative; height: var(--tr-plot-h); min-width: 100%; width: calc(var(--tr-n, 1) * 22px); }
+.dmxb-tr-line { position: absolute; left: 0; right: 0; height: 0; border-top: 1px dashed color-mix(in srgb, var(--warn) 65%, transparent); pointer-events: none; z-index: 0; }
+.dmxb-tr-line.is-base { bottom: 0; border-top: 1px solid var(--hair); }
+.dmxb-tr-line.is-danger { border-top-color: color-mix(in srgb, var(--danger) 65%, transparent); }
+.dmxb-tr-line.is-top { border-top: 1px solid var(--hair-soft); }
+.dmxb-tr-bars { position: relative; z-index: 1; display: flex; align-items: stretch; gap: 3px; width: 100%; height: var(--tr-plot-h); padding: 0 1px; }
+.dmxb-tr-bar {
+  appearance: none; -webkit-appearance: none; position: relative; flex: 1 1 0; min-width: 0; height: 100%;
+  margin: 0; padding: 0; border: 0; border-radius: 4px; background: transparent; color: inherit; cursor: pointer;
+  transition: background .14s cubic-bezier(.2,.8,.2,1);
+}
+.dmxb-tr-bar:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.dmxb-tr-bar.is-pinned { background: color-mix(in srgb, var(--ink) 8%, transparent); box-shadow: inset 0 0 0 1.5px var(--ink); }
+.dmxb-tr-bar:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.dmxb-tr-barstack {
+  position: absolute; left: 50%; bottom: 0; transform: translateX(-50%); width: min(72%, 16px); min-width: 5px; min-height: 2px;
+  display: flex; flex-direction: column-reverse; border-radius: 3px 3px 0 0; overflow: hidden; pointer-events: none;
+}
+.dmxb-tr-barseg { display: block; flex: 0 1 0; min-height: 0; width: 100%; }
+.dmxb-tr-zero { position: absolute; left: 50%; bottom: 0; width: 8px; height: 3px; transform: translateX(-50%); border-radius: 2px; background: var(--ink-faint); pointer-events: none; }
+.dmxb-tr-xaxis {
+  display: flex; justify-content: space-between; gap: 8px; margin-left: calc(var(--tr-rail) + var(--tr-gap)); margin-top: -4px;
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 12px; line-height: 1.3; color: var(--ink-dim); font-variant-numeric: tabular-nums;
+}
+.dmxb-tr-listwrap { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.dmxb-tr-lhead { display: flex; align-items: baseline; gap: 8px; }
+.dmxb-tr-lcount { font-size: 12px; color: var(--ink-faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dmxb-tr-items { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.dmxb-tr-item {
+  min-width: 0; border: 1px solid var(--card-line); border-radius: var(--r-sm);
+  background: color-mix(in srgb, var(--ink) 3%, transparent); overflow: hidden;
+  transition: border-color .16s cubic-bezier(.2,.8,.2,1), background .16s cubic-bezier(.2,.8,.2,1);
+}
+.dmxb-tr-item:hover { border-color: var(--card-line-hover); }
+.dmxb-tr-item[data-alert="warn"] { border-color: color-mix(in srgb, var(--warn) 46%, var(--card-line)); box-shadow: inset 3px 0 0 var(--warn); }
+.dmxb-tr-item[data-alert="danger"] { border-color: color-mix(in srgb, var(--danger) 48%, var(--card-line)); box-shadow: inset 3px 0 0 var(--danger); }
+.dmxb-tr-item.is-open { background: color-mix(in srgb, var(--ink) 4.5%, transparent); border-color: var(--card-line-hover); }
+.dmxb-tr-row {
+  appearance: none; -webkit-appearance: none; display: grid;
+  grid-template-columns: minmax(84px, 104px) minmax(0, 1fr) auto auto 18px;
+  align-items: center; gap: 8px 12px; width: 100%; min-height: 52px; margin: 0; padding: 10px 12px;
+  border: 0; background: transparent; color: inherit; text-align: left; font: inherit; cursor: pointer;
+}
+.dmxb-tr-row:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; border-radius: var(--r-sm); }
+.dmxb-tr-when { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.dmxb-tr-when-t { font-size: 13px; font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dmxb-tr-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.dmxb-tr-query {
+  font-size: 13px; line-height: 1.45; font-weight: 550; color: var(--ink); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.dmxb-tr-query.is-state { font-weight: 650; }
+.dmxb-tr-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-width: 0; font-size: 12px; line-height: 1.4; color: var(--ink-dim); }
+.dmxb-tr-comp { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dmxb-tr-comp.is-none { color: var(--ink-dim); }
+.dmxb-tr-returned { white-space: nowrap; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.dmxb-tr-tokens {
+  display: inline-flex; align-items: baseline; gap: 4px; justify-self: end; white-space: nowrap;
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace; font-variant-numeric: tabular-nums;
+}
+.dmxb-tr-tokens b { font-size: 15px; font-weight: 650; letter-spacing: -.01em; color: var(--ink); }
+.dmxb-tr-tokens span { font-size: 12px; color: var(--ink-dim); }
+.dmxb-tr-tokens[data-alert="warn"] b { color: var(--warn-ink); }
+.dmxb-tr-tokens[data-alert="danger"] b { color: var(--danger-ink); }
+.dmxb-tr-chev { display: grid; place-items: center; width: 18px; height: 18px; color: var(--ink-dim); transition: transform .18s cubic-bezier(.2,.8,.2,1); }
+.dmxb-tr-chev svg { display: block; }
+.dmxb-tr-item.is-open .dmxb-tr-chev { transform: rotate(90deg); }
+.dmxb-tr-detail { border-top: 1px dashed var(--hair); padding: 10px 12px 12px; background: color-mix(in srgb, var(--ink) 2%, transparent); }
+.dmxb-tr-detail[hidden] { display: none; }
+.dmxb-tr-dhead { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 8px; }
+.dmxb-tr-dtitle { font-size: 13px; font-weight: 650; color: var(--ink); }
+.dmxb-tr-dcount { font-size: 12px; color: var(--ink-dim); font-variant-numeric: tabular-nums; }
+.dmxb-tr-dstatus { font-size: 12px; font-weight: 600; padding: 1px 7px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink-dim); }
+.dmxb-tr-dstatus[data-status="active"] { background: var(--live-soft); color: var(--live-ink); }
+.dmxb-tr-dstatus[data-status="aborted"] { background: var(--danger-soft); color: var(--danger-ink); }
+.dmxb-tr-nocalls { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ink-dim); }
+.dmxb-tr-calls { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.dmxb-tr-call {
+  position: relative; min-width: 0; display: flex; flex-direction: column; gap: 6px;
+  padding: 8px 10px 9px 12px; border: 1px solid var(--hair-soft); border-left: 3px solid var(--tr-kc, var(--hair-strong));
+  border-radius: var(--r-sm); background: color-mix(in srgb, var(--card) 62%, transparent);
+}
+.dmxb-tr-call[data-kind="auto_recall"] { --tr-kc: var(--tr-auto); }
+.dmxb-tr-call[data-kind="tool_recall"] { --tr-kc: var(--tr-recall); }
+.dmxb-tr-call[data-kind="tool_read"] { --tr-kc: var(--tr-read); }
+.dmxb-tr-call[data-kind="tool_ack"] { --tr-kc: var(--tr-ack); }
+.dmxb-tr-call[data-kind="tool_logs"] { --tr-kc: var(--tr-logs); }
+.dmxb-tr-call[data-kind="other"] { --tr-kc: var(--tr-other); }
+.dmxb-tr-call-head { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; min-width: 0; }
+.dmxb-tr-kind { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 650; color: var(--ink); white-space: nowrap; }
+.dmxb-tr-call-when {
+  display: inline-flex; align-items: baseline; gap: 6px; white-space: nowrap;
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 12px; color: var(--ink-dim); font-variant-numeric: tabular-nums;
+}
+.dmxb-tr-call-head .dmxb-tr-alert { margin-left: auto; }
+.dmxb-tr-metrics { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; min-width: 0; }
+.dmxb-tr-metric { display: inline-flex; align-items: baseline; gap: 5px; white-space: nowrap; font-size: 12px; line-height: 1.4; }
+.dmxb-tr-mlabel { color: var(--ink-dim); }
+.dmxb-tr-metric b {
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 13px; font-weight: 650; color: var(--ink); font-variant-numeric: tabular-nums;
+}
+.dmxb-tr-metric[data-alert="warn"] b { color: var(--warn-ink); }
+.dmxb-tr-metric[data-alert="danger"] b { color: var(--danger-ink); }
+.dmxb-tr-flags { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; min-width: 0; }
+.dmxb-tr-flag {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 6px;
+  border: 1px solid var(--hair); background: color-mix(in srgb, var(--ink) 4%, transparent);
+  color: var(--ink-dim); font-size: 12px; line-height: 1.35; font-weight: 550; white-space: nowrap;
+}
+.dmxb-tr-flag.is-error { white-space: normal; overflow-wrap: anywhere; color: var(--danger-ink); background: var(--danger-soft); border-color: color-mix(in srgb, var(--danger) 45%, transparent); }
+.dmxb-tr-flag.is-error svg { width: 12px; height: 12px; flex: none; }
+.dmxb-tr-note { font-size: 12px; line-height: 1.45; color: var(--ink-dim); overflow-wrap: anywhere; }
+.dmxb-tr-linked { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.dmxb-tr-ids { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; }
+.dmxb-tr-ids-l { font-size: 12px; color: var(--ink-dim); white-space: nowrap; }
+.dmxb-tr-id {
+  appearance: none; -webkit-appearance: none;
+  display: inline-block; border: 1px solid transparent; cursor: pointer;
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 12px; line-height: 1.4; font-weight: 500; padding: 1px 6px; border-radius: 5px;
+  background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink);
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  transition: background .16s, border-color .16s, color .16s;
+}
+.dmxb-tr-id:hover { border-color: color-mix(in srgb, var(--ink) 36%, transparent); background: color-mix(in srgb, var(--ink) 10%, transparent); }
+.dmxb-tr-id:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.dmxb-tr-id[aria-expanded="true"] { border-color: var(--ink); background: color-mix(in srgb, var(--ink) 12%, transparent); }
+.dmxb-tr-idmore { font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace; font-size: 12px; color: var(--ink-dim); white-space: nowrap; }
+/* 关联记忆的就地详情：点击编号后在当前调用下方展开，不弹窗、不遮挡其他调用。 */
+.dmxb-tr-mem {
+  display: flex; flex-direction: column; gap: 10px; min-width: 0; margin-top: 2px;
+  padding: 12px 14px 13px; border: 1px solid var(--hair); border-left: 3px solid var(--tr-kc, var(--ink));
+  border-radius: var(--r-sm); background: color-mix(in srgb, var(--paper) 72%, var(--card)); color: var(--ink);
+  animation: dmxb-mem-in .18s cubic-bezier(.2,.8,.2,1) both;
+}
+.dmxb-tr-mem:focus { outline: none; }
+.dmxb-tr-mem:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@keyframes dmxb-mem-in {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: none; }
+}
+.dmxb-tr-mem-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; }
+.dmxb-tr-mem-title { min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.dmxb-tr-mem-topic { margin: 0; font-size: 15px; line-height: 1.45; font-weight: 650; color: var(--ink); overflow-wrap: anywhere; }
+.dmxb-tr-mem-id {
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Consolas, monospace;
+  font-size: 12px; line-height: 1.5; color: var(--ink-dim); overflow-wrap: anywhere; user-select: text;
+}
+.dmxb-tr-mem-close {
+  appearance: none; -webkit-appearance: none; flex: none; width: 28px; height: 28px; margin: -4px -5px 0 0;
+  border: 1px solid transparent; border-radius: var(--r-sm); background: transparent;
+  color: var(--ink-dim); font: 500 18px/1 system-ui, sans-serif; cursor: pointer; display: grid; place-items: center;
+  transition: background .16s, border-color .16s, color .16s;
+}
+.dmxb-tr-mem-close:hover { border-color: var(--hair); background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); }
+.dmxb-tr-mem-close:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.dmxb-tr-mem-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-height: 26px; font-size: 13px; line-height: 1.6; color: var(--ink-dim); }
+.dmxb-tr-mem-state.is-error { color: var(--danger-ink); }
+.dmxb-tr-mem-body { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.dmxb-tr-mem-value { margin: 0; font-size: 14px; line-height: 1.72; color: var(--ink); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.dmxb-tr-mem-reason { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 8px; font-size: 14px; line-height: 1.7; color: var(--ink-dim); }
+.dmxb-tr-mem-reason-k { flex: none; font-weight: 650; color: var(--ink-dim); }
+.dmxb-tr-mem-reason-v { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+.dmxb-tr-mem-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 6px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--hair-soft); }
+.dmxb-tr-mem-tag { display: inline-flex; align-items: center; max-width: 100%; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink-dim); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; user-select: text; }
+.dmxb-tr-mem-time { margin-left: auto; color: var(--ink-dim); font-size: 12px; line-height: 1.5; white-space: nowrap; }
+.dmxb-tr-state {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  min-height: 132px; padding: 22px 14px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--ink-dim);
+  border: 1px dashed var(--hair); border-radius: var(--r-sm);
+}
+.dmxb-tr-state-t { font-size: 14px; font-weight: 650; color: var(--ink); }
+.dmxb-tr-state-b { max-width: 46ch; font-size: 13px; line-height: 1.6; color: var(--ink-dim); }
+.dmxb-tr-state.is-error { color: var(--danger-ink); background: var(--danger-soft); border-style: solid; border-color: color-mix(in srgb, var(--danger) 38%, transparent); }
+.dmxb-tr-inlineerr {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 8px 10px; border-radius: var(--r-sm);
+  background: var(--danger-soft); border: 1px solid color-mix(in srgb, var(--danger) 38%, transparent);
+  color: var(--danger-ink); font-size: 13px; line-height: 1.45;
+}
+.dmxb-tr-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 10px; padding-top: 4px; }
+.dmxb-tr-morebtn { min-height: 34px; }
+.dmxb-tr-moreerr { font-size: 13px; color: var(--danger-ink); }
+.dmxb-tr-segbtn:focus-visible, .dmxb-tr-chipbtn:focus-visible, .dmxb-tr-morebtn:focus-visible, .dmxb-tr-refresh:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+@container dmxb-trace (max-width: 620px) {
+  .dmxb-tr-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dmxb-tr-headctl { margin-left: 0; width: 100%; flex-wrap: nowrap; }
+  .dmxb-tr-seg { flex: 1 1 auto; min-width: 0; }
+  .dmxb-tr-segbtn { flex: 1 1 0; padding: 0 8px; min-height: 34px; }
+}
+@container dmxb-trace (max-width: 600px) {
+  .dmxb-trace { padding: 16px 14px 16px; gap: 12px; }
+  .dmxb-tr-title { font-size: 16px; }
+  .dmxb-tr-knum { font-size: 20px; }
+  .dmxb-tr-mem { padding: 11px 11px 12px; }
+  .dmxb-tr-mem-topic { font-size: 14px; }
+  .dmxb-tr-row { grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding: 10px 12px; }
+  .dmxb-tr-when { grid-column: 1; grid-row: 1; flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+  .dmxb-tr-row > .dmxb-tr-alert { grid-column: 2; grid-row: 1; justify-self: end; align-self: center; }
+  .dmxb-tr-main { grid-column: 1 / -1; grid-row: 2; }
+  .dmxb-tr-tokens { grid-column: 1; grid-row: 3; justify-self: start; }
+  .dmxb-tr-chev { grid-column: 2; grid-row: 3; justify-self: end; }
+  .dmxb-tr-chead { align-items: flex-start; }
+  .dmxb-tr-readout { padding: 7px 9px; }
+  .dmxb-tr-call-head .dmxb-tr-alert { margin-left: 0; }
+}
+@container dmxb-trace (max-width: 380px) {
+  .dmxb-tr-segbtn { padding: 0 6px; }
+  .dmxb-tr-refresh { padding: 0 9px; }
+  .dmxb-tr-kpis { gap: 6px; }
+  .dmxb-tr-kpi { padding: 8px 9px; }
+  .dmxb-tr-knum { font-size: 18px; }
+  .dmxb-tr-xaxis { font-size: 11px; }
+}
 
 @media (prefers-reduced-motion: reduce) {
   .dmxb *, .dmxb *::before, .dmxb *::after { transition: none !important; animation: none !important; }
@@ -4903,6 +5332,1071 @@ window.__ModuleLoader__.load({
       ]));
     }
 
+    /* ═══════════════════════ 调用追踪（2.6.0） ═══════════════════════
+       一轮 = 一次用户消息触发的完整应答周期；Token 只算记忆归属估算
+       （自动注入块 + 记忆工具参数/返回文本 + 回执/日志工具）。
+       下方数据投影、阈值、筛选与格式化都是纯函数，不依赖 React/DOM，便于单测。 */
+    /* <trace-model> */
+    const TRACE_KINDS = ['auto_recall', 'tool_recall', 'tool_read', 'tool_ack', 'tool_logs'];
+    const TRACE_KIND_LABELS = {
+      auto_recall: 'trKindAuto', tool_recall: 'trKindRecall', tool_read: 'trKindRead',
+      tool_ack: 'trKindAck', tool_logs: 'trKindLogs', other: 'trKindOther'
+    };
+    const TRACE_RANGE_DAYS = { today: 1, '7d': 7, '30d': 30 };
+    const TRACE_CUTOFF = { '7d': 7 * 86400000, '30d': 30 * 86400000 };
+    const TRACE_PAGE_SIZE = 30;
+    const TRACE_POLL_MS = 8000;
+    const TRACE_TIMEOUT_MS = 10000;
+    const TRACE_MAX_IDS = 6;
+
+    function traceNumber(value) {
+      const n = typeof value === 'number' ? value : (typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN);
+      return Number.isFinite(n) ? n : NaN;
+    }
+    function traceNonNeg(value) {
+      const n = traceNumber(value);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    }
+    function traceInt(value) {
+      return Math.round(traceNonNeg(value));
+    }
+    function traceAlert(tokens, thresholds) {
+      const rawWarn = thresholds && traceNumber(thresholds.warn);
+      const rawDanger = thresholds && traceNumber(thresholds.danger);
+      const warn = Number.isFinite(rawWarn) && rawWarn > 0 ? rawWarn : 3000;
+      const dangerRaw = Number.isFinite(rawDanger) && rawDanger > 0 ? rawDanger : 6000;
+      const danger = Math.max(warn, dangerRaw);
+      const n = traceNonNeg(tokens);
+      // 恰好 3000 正常；>3000 且 <=6000 为黄；>6000 为红。恰好 6000 仍是黄色。
+      if (n > danger) return 'danger';
+      if (n > warn) return 'warn';
+      return 'none';
+    }
+    function traceAlertRank(alert) { return alert === 'danger' ? 2 : alert === 'warn' ? 1 : 0; }
+    function traceWorstAlert(left, right) { return traceAlertRank(left) >= traceAlertRank(right) ? left : right; }
+
+    function traceNormalizeCall(raw, index, thresholds) {
+      const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+      const rawKind = typeof item.kind === 'string' ? item.kind : '';
+      const kind = TRACE_KINDS.indexOf(rawKind) >= 0 ? rawKind : 'other';
+      const memoryTokens = traceNonNeg(item.memoryTokens);
+      const rawDuration = traceNumber(item.durationMs);
+      const degraded = item.degraded === true;
+      const reason = degraded
+        ? (typeof item.degradedReason === 'string' && item.degradedReason ? item.degradedReason
+          : typeof item.reason === 'string' && item.reason ? item.reason : null)
+        : null;
+      return {
+        callId: typeof item.callId === 'string' && item.callId ? item.callId : 'call-' + (index + 1),
+        at: typeof item.at === 'string' ? item.at : '',
+        kind,
+        memoryTokens,
+        returnedCount: traceInt(item.returnedCount),
+        durationMs: Number.isFinite(rawDuration) && rawDuration >= 0 ? rawDuration : null,
+        hasMore: item.hasMore === true,
+        truncated: item.truncated === true,
+        degraded,
+        degradedReason: reason,
+        error: typeof item.error === 'string' && item.error ? item.error : null,
+        ids: Array.isArray(item.ids) ? item.ids.filter(id => typeof id === 'string' && id !== '') : [],
+        alert: traceAlert(memoryTokens, thresholds)
+      };
+    }
+    function traceNormalizeTurn(raw, index, thresholds) {
+      const item = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : {};
+      const calls = Array.isArray(item.calls)
+        ? item.calls.filter(call => call && typeof call === 'object' && !Array.isArray(call)).map((call, ci) => traceNormalizeCall(call, ci, thresholds))
+        : [];
+      const totals = item.totals && typeof item.totals === 'object' && !Array.isArray(item.totals) ? item.totals : {};
+      const sumTokens = calls.reduce((sum, call) => sum + call.memoryTokens, 0);
+      const sumReturned = calls.reduce((sum, call) => sum + call.returnedCount, 0);
+      const hasTotalsTokens = Number.isFinite(traceNumber(totals.memoryTokens));
+      const memoryTokens = hasTotalsTokens ? traceNonNeg(totals.memoryTokens) : sumTokens;
+      const returnedCount = Number.isFinite(traceNumber(totals.returnedCount)) ? traceInt(totals.returnedCount) : sumReturned;
+      const declaredCalls = Number.isFinite(traceNumber(totals.calls)) ? traceInt(totals.calls) : 0;
+      // 本轮合计与单次调用分别判定，取更严重的告警（避免合计缺失或偏低时漏掉异常单次调用）。
+      const callAlert = calls.reduce((worst, call) => traceWorstAlert(worst, call.alert), 'none');
+      const status = ['completed', 'active', 'aborted', 'unknown'].indexOf(item.status) >= 0 ? item.status : 'unknown';
+      const trigger = ['auto', 'tool', 'mixed', 'none'].indexOf(item.trigger) >= 0 ? item.trigger : 'none';
+      const decision = ['injected', 'zero', 'skipped', 'tool_only', 'error'].indexOf(item.decision) >= 0 ? item.decision : '';
+      return {
+        turnId: typeof item.turnId === 'string' && item.turnId ? item.turnId : 'turn-' + (index + 1),
+        sessionId: typeof item.sessionId === 'string' ? item.sessionId : '',
+        startedAt: typeof item.startedAt === 'string' ? item.startedAt : '',
+        endedAt: typeof item.endedAt === 'string' && item.endedAt ? item.endedAt : null,
+        status,
+        queryPreview: typeof item.queryPreview === 'string' ? item.queryPreview : '',
+        decision,
+        trigger,
+        callCount: Math.max(calls.length, declaredCalls),
+        returnedCount,
+        memoryTokens,
+        alert: traceWorstAlert(traceAlert(memoryTokens, thresholds), callAlert),
+        calls
+      };
+    }
+    function normalizeTelemetry(raw) {
+      const defaults = { warn: 3000, danger: 6000 };
+      const base = { ok: false, problem: '', generatedAt: '', thresholds: defaults, retentionDays: 30, turns: [], hasMore: false, nextCursor: null };
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return base;
+      const thresholds = { warn: 3000, danger: 6000 };
+      const rawThresholds = raw.thresholds && typeof raw.thresholds === 'object' && !Array.isArray(raw.thresholds) ? raw.thresholds : {};
+      const rawWarn = traceNumber(rawThresholds.warn);
+      const rawDanger = traceNumber(rawThresholds.danger);
+      if (Number.isFinite(rawWarn) && rawWarn > 0) thresholds.warn = rawWarn;
+      if (Number.isFinite(rawDanger) && rawDanger > 0) thresholds.danger = rawDanger;
+      if (thresholds.danger < thresholds.warn) thresholds.danger = thresholds.warn;
+      const rawRetention = traceNumber(raw.retentionDays);
+      const ok = raw.ok === false ? false : (raw.ok === true || Array.isArray(raw.turns));
+      const turns = Array.isArray(raw.turns) ? raw.turns.map((turn, i) => traceNormalizeTurn(turn, i, thresholds)) : [];
+      return {
+        ok,
+        problem: typeof raw.problem === 'string' ? raw.problem : '',
+        generatedAt: typeof raw.generatedAt === 'string' ? raw.generatedAt : '',
+        thresholds,
+        retentionDays: Number.isFinite(rawRetention) && rawRetention > 0 ? Math.round(rawRetention) : 30,
+        turns: ok ? turns : [],
+        hasMore: raw.hasMore === true,
+        nextCursor: typeof raw.nextCursor === 'string' && raw.nextCursor ? raw.nextCursor : null
+      };
+    }
+    /** 单条记忆详情响应：只投影展示需要的字段，任何坏形状都返回 null，不把原文或错误当 HTML。 */
+    function normalizeMemoryDetail(raw) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw) || raw.ok !== true) return null;
+      const entry = raw.entry;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return null;
+      if (typeof entry.id !== 'string' || entry.id === '' || typeof entry.value !== 'string' || entry.value === '') return null;
+      const text = value => (typeof value === 'string' ? value : '');
+      return {
+        id: entry.id,
+        topic: text(entry.topic),
+        summary: text(entry.summary),
+        value: entry.value,
+        reason: text(entry.reason),
+        tags: Array.isArray(entry.tags) ? entry.tags.filter(tag => typeof tag === 'string' && tag !== '') : [],
+        eventAt: text(entry.eventAt),
+        observedAt: text(entry.observedAt),
+        updatedAt: text(entry.updatedAt)
+      };
+    }
+    function traceTimeMs(value) {
+      const n = Date.parse(typeof value === 'string' ? value : '');
+      return Number.isFinite(n) ? n : NaN;
+    }
+    function traceInRange(startedAt, range, now) {
+      const at = Date.parse(typeof startedAt === 'string' ? startedAt : '');
+      if (!Number.isFinite(at)) return true;
+      const nowMs = Number.isFinite(now) ? now : Date.now();
+      if (range === 'today') {
+        const start = new Date(nowMs);
+        start.setHours(0, 0, 0, 0);
+        return at >= start.getTime();
+      }
+      const span = TRACE_CUTOFF[range] || TRACE_CUTOFF['30d'];
+      return at >= nowMs - span;
+    }
+    function traceHasAuto(turn) {
+      if (!turn) return false;
+      if (Array.isArray(turn.calls) && turn.calls.some(call => call.kind === 'auto_recall')) return true;
+      return turn.trigger === 'auto' || turn.trigger === 'mixed';
+    }
+    function traceHasTools(turn) {
+      if (!turn) return false;
+      if (Array.isArray(turn.calls) && turn.calls.some(call => call.kind.indexOf('tool_') === 0)) return true;
+      return turn.trigger === 'tool' || turn.decision === 'tool_only';
+    }
+    function traceDecision(turn) {
+      if (!turn) return 'unknown';
+      const calls = Array.isArray(turn.calls) ? turn.calls : [];
+      if (turn.decision === 'skipped' && turn.trigger === 'none' && calls.length === 0) return 'none';
+      if (turn.decision) return turn.decision;
+      if (calls.length === 0) return turn.trigger === 'none' ? 'none' : 'unknown';
+      const hasAuto = calls.some(call => call.kind === 'auto_recall');
+      const hasTool = calls.some(call => call.kind.indexOf('tool_') === 0);
+      if (!hasAuto && hasTool) return 'tool_only';
+      if (hasAuto && traceNonNeg(turn.memoryTokens) === 0 && traceNonNeg(turn.returnedCount) === 0) return 'zero';
+      if (hasAuto) return 'injected';
+      return 'tool_only';
+    }
+    function traceComposition(turn) {
+      const kinds = TRACE_KINDS.concat(['other']);
+      const map = {};
+      kinds.forEach(kind => { map[kind] = { kind, calls: 0, tokens: 0 }; });
+      const calls = turn && Array.isArray(turn.calls) ? turn.calls : [];
+      calls.forEach(call => {
+        const key = TRACE_KINDS.indexOf(call.kind) >= 0 ? call.kind : 'other';
+        map[key].calls += 1;
+        map[key].tokens += traceNonNeg(call.memoryTokens);
+      });
+      return kinds.map(kind => map[kind]);
+    }
+    function traceCounts(turns, range, now) {
+      const list = Array.isArray(turns) ? turns.filter(turn => turn && traceInRange(turn.startedAt, range, now)) : [];
+      return {
+        all: list.length,
+        auto: list.filter(traceHasAuto).length,
+        tools: list.filter(traceHasTools).length,
+        over: list.filter(turn => turn.alert !== 'none').length
+      };
+    }
+    function filterTelemetryTurns(turns, range, kind, now) {
+      const list = Array.isArray(turns) ? turns.filter(turn => turn && traceInRange(turn.startedAt, range, now)) : [];
+      if (kind === 'auto') return list.filter(traceHasAuto);
+      if (kind === 'tools') return list.filter(traceHasTools);
+      if (kind === 'over') return list.filter(turn => turn.alert !== 'none');
+      return list;
+    }
+    function sortTelemetryTurns(turns) {
+      return (Array.isArray(turns) ? turns : []).map((turn, index) => ({
+        turn, index, at: traceTimeMs(turn && turn.startedAt)
+      })).sort((a, b) => {
+        const av = Number.isFinite(a.at), bv = Number.isFinite(b.at);
+        if (av && bv && a.at !== b.at) return b.at - a.at;
+        if (av !== bv) return av ? -1 : 1;
+        return a.index - b.index;
+      }).map(item => item.turn);
+    }
+    function mergeTelemetryTurns(fresh, old, range, now) {
+      const out = [];
+      const seen = new Set();
+      const push = turn => {
+        if (!turn) return;
+        const key = turn.turnId === undefined ? null : turn.turnId;
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push(turn);
+      };
+      (Array.isArray(fresh) ? fresh : []).forEach(push);
+      (Array.isArray(old) ? old : []).forEach(turn => {
+        if (turn && traceInRange(turn.startedAt, range, now)) push(turn);
+      });
+      return sortTelemetryTurns(out);
+    }
+    function formatTokenNumber(value) {
+      const n = Math.round(traceNonNeg(value));
+      return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    }
+    function formatMsValue(value) {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return '—';
+      if (value >= 100) return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+      const rounded = Math.round(value * 10) / 10;
+      return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+    }
+    function traceOffsetMs(callAt, turnStartedAt) {
+      const a = traceTimeMs(callAt);
+      const b = traceTimeMs(turnStartedAt);
+      return Number.isFinite(a) && Number.isFinite(b) && a >= b ? Math.round(a - b) : null;
+    }
+    function traceTimeLabel(iso, now) {
+      const ms = traceTimeMs(iso);
+      if (!Number.isFinite(ms)) return '—';
+      const d = new Date(ms);
+      const nowDate = new Date(Number.isFinite(now) ? now : Date.now());
+      const pad = n => String(n).padStart(2, '0');
+      const time = pad(d.getHours()) + ':' + pad(d.getMinutes());
+      if (d.getFullYear() === nowDate.getFullYear()) {
+        if (d.getMonth() === nowDate.getMonth() && d.getDate() === nowDate.getDate()) return time;
+        return pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' + time;
+      }
+      return d.getFullYear() + '/' + pad(d.getMonth() + 1) + '/' + pad(d.getDate()) + ' ' + time;
+    }
+    function traceClockSeconds(iso) {
+      const ms = traceTimeMs(iso);
+      if (!Number.isFinite(ms)) return '';
+      const d = new Date(ms);
+      const pad = n => String(n).padStart(2, '0');
+      return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+    }
+    /* </trace-model> */
+
+    function traceDecisionLabel(turn) {
+      const d = traceDecision(turn);
+      if (d === 'injected') return t('trDecInjected');
+      if (d === 'zero') return t('trDecZero');
+      if (d === 'skipped') return t('trDecSkipped');
+      if (d === 'tool_only') return t('trDecToolOnly');
+      if (d === 'error') return t('trDecError');
+      if (d === 'none') return t('trDecNone');
+      return t('trStatusUnknown');
+    }
+    function traceStatusLabel(status) {
+      if (status === 'active') return t('trStatusActive');
+      if (status === 'aborted') return t('trStatusAborted');
+      if (status === 'completed') return t('trStatusCompleted');
+      return t('trStatusUnknown');
+    }
+    function traceShortSession(sessionId) {
+      if (typeof sessionId !== 'string' || sessionId === '') return '—';
+      return sessionId.length > 8 ? sessionId.slice(0, 8) + '…' : sessionId;
+    }
+    function traceSmallIcon(path) {
+      return h('svg', {
+        viewBox: '0 0 24 24', width: 12, height: 12, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
+        strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: 'false'
+      }, h('path', { d: path }));
+    }
+    /**
+     * 告警标识：颜色 + 图标 + 文字（role="img" + aria-label），屏幕阅读器可读
+     * “本轮/本次调用超过 3000/6000 Token”，不只靠红黄绿区分。
+     */
+    function TraceAlertChip(props) {
+      const alert = props.alert === 'warn' || props.alert === 'danger' ? props.alert : 'none';
+      const thresholds = props.thresholds || { warn: 3000, danger: 6000 };
+      const scope = props.scope === 'call' ? t('trScopeCall') : t('trScopeTurn');
+      const value = alert === 'danger' ? thresholds.danger : thresholds.warn;
+      const label = alert === 'none' ? t('trAlertNone') : t('trAlertOver').replace('{n}', formatTokenNumber(value));
+      const ariaKey = alert === 'danger' ? 'trAlertAriaDanger' : alert === 'warn' ? 'trAlertAriaWarn' : 'trAlertAriaNone';
+      const aria = t(ariaKey).replace('{scope}', scope).replace('{n}', formatTokenNumber(value));
+      const path = alert === 'danger'
+        ? 'M8 3h8l5 5v8l-5 5H8l-5-5V8zM12 8v5M12 16.5v.2'
+        : alert === 'warn' ? 'M12 4l9 16H3zM12 10v5M12 17.5v.2' : 'M5 12.5l4 4L19 7';
+      return h('span', { className: 'dmxb-tr-chip dmxb-tr-alert', 'data-alert': alert, role: 'img', 'aria-label': aria, title: aria }, [
+        h('svg', {
+          key: 'i', viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
+          strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true, focusable: 'false'
+        }, h('path', { d: path })),
+        h('span', { key: 't', 'aria-hidden': true }, label)
+      ]);
+    }
+
+    function MemoryTelemetry(props) {
+      const refreshKey = props && typeof props.refreshKey === 'number' ? props.refreshKey : 0;
+      const [range, setRange] = useState('30d');
+      const [kind, setKind] = useState('all');
+      const [status, setStatus] = useState('loading');
+      const [payload, setPayload] = useState(null);
+      const [errorText, setErrorText] = useState('');
+      const [busy, setBusy] = useState(false);
+      const [localKey, setLocalKey] = useState(0);
+      const [autoTick, setAutoTick] = useState(0);
+      const [loadingMore, setLoadingMore] = useState(false);
+      const [moreError, setMoreError] = useState('');
+      const [expanded, setExpanded] = useState({});
+      const [pinnedId, setPinnedId] = useState('');
+      const [hoverId, setHoverId] = useState('');
+      const [focusId, setFocusId] = useState('');
+      const [memoryDetail, setMemoryDetail] = useState(null);
+      const payloadRef = useRef(null);
+      const abortRef = useRef(null);
+      const requestRef = useRef(0);
+      const rowRefs = useRef({});
+      const chartScrollRef = useRef(null);
+      const moreBusyRef = useRef(false);
+      const memoryDetailRef = useRef(null);
+      const memoryAbortRef = useRef(null);
+      const memoryTimerRef = useRef(null);
+      const memoryReqRef = useRef(0);
+      const memoryChipRefs = useRef({});
+      const memoryRegionRef = useRef(null);
+      const rangeRef = useRef(range);
+      rangeRef.current = range;
+      const uid = (String(React.useId() || 'trace').replace(/[^a-zA-Z0-9_-]/g, '') || 'trace') + '-tr';
+      const titleId = uid + '-title';
+      const commitPayload = next => { payloadRef.current = next; setPayload(next); };
+
+      /* 首屏 / 时间范围 / 手动刷新 / 后台更新共用一条 GET；同范围已有数据时走软刷新，不闪掉列表与展开状态。 */
+      useEffect(() => {
+        if (abortRef.current) abortRef.current.abort();
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        abortRef.current = controller;
+        const reqId = ++requestRef.current;
+        const timer = setTimeout(() => { if (controller) controller.abort(); }, TRACE_TIMEOUT_MS);
+        const prev = payloadRef.current;
+        const soft = !!(prev && prev.range === range);
+        let cancelled = false;
+        if (!soft) {
+          commitPayload(null);
+          setStatus('loading');
+          setExpanded({});
+          setPinnedId('');
+          setHoverId('');
+          setFocusId('');
+          setLoadingMore(false);
+        }
+        setErrorText('');
+        setMoreError('');
+        setBusy(true);
+        const days = TRACE_RANGE_DAYS[range] || 30;
+        const url = TELEMETRY_URL + '?days=' + encodeURIComponent(String(days)) + '&limit=' + encodeURIComponent(String(TRACE_PAGE_SIZE));
+        fetch(url, {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+          credentials: 'same-origin',
+          cache: 'no-store',
+          ...(controller === null ? {} : { signal: controller.signal })
+        })
+          .then(response => {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.json();
+          })
+          .then(raw => {
+            if (cancelled || reqId !== requestRef.current) return;
+            const data = normalizeTelemetry(raw);
+            if (!data.ok) {
+              if (soft && prev) { setErrorText(t('trLoadFailed')); return; }
+              commitPayload(null);
+              setStatus('error');
+              return;
+            }
+            const nowMs = Date.now();
+            if (soft && prev) {
+              const keepPages = (prev.pages || 1) > 1;
+              const fresh = data.turns.filter(turn => traceInRange(turn.startedAt, range, nowMs));
+              commitPayload({
+                ...data,
+                range, days,
+                turns: keepPages ? mergeTelemetryTurns(fresh, prev.turns, range, nowMs) : sortTelemetryTurns(fresh),
+                hasMore: keepPages ? prev.hasMore : data.hasMore,
+                nextCursor: keepPages ? prev.nextCursor : data.nextCursor,
+                pages: keepPages ? prev.pages : 1
+              });
+            } else {
+              const fresh = data.turns.filter(turn => traceInRange(turn.startedAt, range, nowMs));
+              commitPayload({ ...data, range, days, turns: sortTelemetryTurns(fresh), pages: 1 });
+            }
+            setStatus('ready');
+            setErrorText('');
+          })
+          .catch(() => {
+            if (cancelled || reqId !== requestRef.current) return;
+            if (soft && prev) { setErrorText(t('trLoadFailed')); return; }
+            commitPayload(null);
+            setStatus('error');
+          })
+          .finally(() => {
+            clearTimeout(timer);
+            if (!cancelled && reqId === requestRef.current) setBusy(false);
+          });
+        return () => {
+          cancelled = true;
+          clearTimeout(timer);
+          if (controller) controller.abort();
+        };
+      }, [range, refreshKey, localKey, autoTick]);
+
+      /* 从后台回到面板时补一次软刷新。 */
+      useEffect(() => {
+        if (typeof document === 'undefined' || !document.addEventListener) return undefined;
+        const onVisibility = () => { if (document.visibilityState === 'visible') setAutoTick(v => v + 1); };
+        document.addEventListener('visibilitychange', onVisibility);
+        return () => document.removeEventListener('visibilitychange', onVisibility);
+      }, []);
+
+      /* 本轮仍 active 时每 8 秒轻量刷新一次，结束后自动停下；不做常驻高频轮询。 */
+      const hasActive = !!(payload && status === 'ready' && payload.turns.some(turn => turn.status === 'active'));
+      useEffect(() => {
+        if (!hasActive) return undefined;
+        const timer = setTimeout(() => {
+          if (typeof document === 'undefined' || document.visibilityState !== 'hidden') setAutoTick(v => v + 1);
+        }, TRACE_POLL_MS);
+        return () => clearTimeout(timer);
+      }, [hasActive, autoTick]);
+
+      const loadMore = () => {
+        const prev = payloadRef.current;
+        if (!prev || moreBusyRef.current || loadingMore || !prev.hasMore || !prev.nextCursor) return;
+        const targetRange = prev.range;
+        const days = prev.days;
+        const before = prev.nextCursor;
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = setTimeout(() => { if (controller) controller.abort(); }, TRACE_TIMEOUT_MS);
+        let cancelled = false;
+        moreBusyRef.current = true;
+        setLoadingMore(true);
+        setMoreError('');
+        const url = TELEMETRY_URL + '?days=' + encodeURIComponent(String(days)) + '&limit=' + encodeURIComponent(String(TRACE_PAGE_SIZE))
+          + '&before=' + encodeURIComponent(before);
+        fetch(url, {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+          credentials: 'same-origin',
+          cache: 'no-store',
+          ...(controller === null ? {} : { signal: controller.signal })
+        })
+          .then(response => {
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            return response.json();
+          })
+          .then(raw => {
+            if (cancelled || rangeRef.current !== targetRange || payloadRef.current !== prev) return;
+            const data = normalizeTelemetry(raw);
+            if (!data.ok) throw new Error('telemetry not ok');
+            const nowMs = Date.now();
+            const fresh = data.turns.filter(turn => traceInRange(turn.startedAt, targetRange, nowMs));
+            const merged = mergeTelemetryTurns(prev.turns, fresh, targetRange, nowMs);
+            const cursorMoved = data.nextCursor && data.nextCursor !== before;
+            commitPayload({
+              ...prev,
+              turns: merged,
+              hasMore: data.hasMore === true && !!cursorMoved,
+              nextCursor: cursorMoved ? data.nextCursor : null,
+              pages: (prev.pages || 1) + 1
+            });
+          })
+          .catch(() => {
+            if (!cancelled && rangeRef.current === targetRange && payloadRef.current === prev) setMoreError(t('trLoadMoreFailed'));
+          })
+          .finally(() => {
+            clearTimeout(timer);
+            moreBusyRef.current = false;
+            if (!cancelled && rangeRef.current === targetRange) setLoadingMore(false);
+          });
+        return () => { cancelled = true; clearTimeout(timer); if (controller) controller.abort(); };
+      };
+
+      const nowMs = Date.now();
+      const thresholds = payload ? payload.thresholds : { warn: 3000, danger: 6000 };
+      const allTurns = sortTelemetryTurns(payload ? payload.turns : []);
+      const counts = traceCounts(allTurns, range, nowMs);
+      const visible = filterTelemetryTurns(allTurns, range, kind, nowMs);
+      const totalTokens = visible.reduce((sum, turn) => sum + turn.memoryTokens, 0);
+      const overWarnCount = visible.filter(turn => turn.alert !== 'none').length;
+      const overDangerCount = visible.filter(turn => turn.alert === 'danger').length;
+      const readoutTurn = visible.find(turn => turn.turnId === hoverId)
+        || visible.find(turn => turn.turnId === focusId)
+        || visible.find(turn => turn.turnId === pinnedId)
+        || visible[0]
+        || null;
+
+      const titleIdFinal = titleId;
+      const pickRange = next => {
+        if (next === range) return;
+        closeMemoryDetail(false);
+        setRange(next);
+        setPinnedId('');
+        setHoverId('');
+        setFocusId('');
+        setExpanded({});
+      };
+      const pickKind = next => {
+        if (next === kind) return;
+        closeMemoryDetail(false);
+        setKind(next);
+        setPinnedId('');
+        setHoverId('');
+        setFocusId('');
+      };
+      const toggleTurn = turnId => {
+        if (memoryDetailRef.current && memoryDetailRef.current.turnId === turnId) closeMemoryDetail(false);
+        setExpanded(prev => ({ ...prev, [turnId]: !prev[turnId] }));
+      };
+      const collapseTurn = turnId => {
+        if (memoryDetailRef.current && memoryDetailRef.current.turnId === turnId) closeMemoryDetail(false);
+        setExpanded(prev => (prev[turnId] ? { ...prev, [turnId]: false } : prev));
+        const node = rowRefs.current[turnId];
+        if (node && typeof node.focus === 'function') node.focus({ preventScroll: true });
+      };
+      const retry = () => setLocalKey(v => v + 1);
+      const setMemoryDetailState = next => {
+        memoryDetailRef.current = next;
+        setMemoryDetail(next);
+      };
+      const stopMemoryDetailRequest = () => {
+        memoryReqRef.current += 1;
+        if (memoryTimerRef.current !== null) {
+          clearTimeout(memoryTimerRef.current);
+          memoryTimerRef.current = null;
+        }
+        if (memoryAbortRef.current) {
+          try { memoryAbortRef.current.abort(); } catch (error) { /* 清理旧请求失败不影响关闭 */ }
+          memoryAbortRef.current = null;
+        }
+      };
+      const closeMemoryDetail = restoreFocus => {
+        const previous = memoryDetailRef.current;
+        stopMemoryDetailRequest();
+        setMemoryDetailState(null);
+        if (!restoreFocus || !previous) return;
+        const chip = memoryChipRefs.current[previous.chipKey];
+        if (chip && chip.isConnected && typeof chip.focus === 'function') chip.focus({ preventScroll: true });
+      };
+      const loadMemoryDetail = (id, target) => {
+        stopMemoryDetailRequest();
+        const reqId = memoryReqRef.current;
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        memoryAbortRef.current = controller;
+        const timer = setTimeout(() => { if (controller) controller.abort(); }, TRACE_TIMEOUT_MS);
+        memoryTimerRef.current = timer;
+        const pending = { id, ...target, phase: 'loading', entry: null };
+        setMemoryDetailState(pending);
+        fetch(ENTRY_URL + '?id=' + encodeURIComponent(id), {
+          method: 'GET',
+          headers: { accept: 'application/json' },
+          credentials: 'same-origin',
+          cache: 'no-store',
+          ...(controller === null ? {} : { signal: controller.signal })
+        })
+          .then(async response => {
+            let raw = null;
+            try { raw = await response.json(); } catch (error) { raw = null; }
+            if (response.status === 404) return { phase: 'missing', entry: null };
+            if (!response.ok) return { phase: 'error', entry: null };
+            const entry = normalizeMemoryDetail(raw);
+            return entry === null ? { phase: 'error', entry: null } : { phase: 'ready', entry };
+          })
+          .catch(() => ({ phase: 'error', entry: null }))
+          .then(result => {
+            if (memoryReqRef.current !== reqId || !result) return;
+            setMemoryDetailState({ ...pending, phase: result.phase, entry: result.entry });
+          })
+          .finally(() => {
+            if (memoryReqRef.current !== reqId) return;
+            clearTimeout(timer);
+            memoryTimerRef.current = null;
+            memoryAbortRef.current = null;
+          });
+      };
+      const toggleMemoryDetail = (id, target, chip) => {
+        const current = memoryDetailRef.current;
+        if (current && current.chipKey === target.chipKey) {
+          closeMemoryDetail(true);
+          return;
+        }
+        if (chip) memoryChipRefs.current[target.chipKey] = chip;
+        loadMemoryDetail(id, target);
+      };
+      const retryMemoryDetail = () => {
+        const current = memoryDetailRef.current;
+        if (!current) return;
+        loadMemoryDetail(current.id, { turnId: current.turnId, scope: current.scope, chipKey: current.chipKey });
+        // 重试按钮随后会变成加载态并卸载：先把焦点交给详情区域，键盘/读屏不会掉到 body。
+        const region = memoryRegionRef.current;
+        if (region && typeof region.focus === 'function') region.focus({ preventScroll: true });
+      };
+
+      useEffect(() => () => {
+        if (memoryTimerRef.current !== null) clearTimeout(memoryTimerRef.current);
+        if (memoryAbortRef.current) {
+          try { memoryAbortRef.current.abort(); } catch (error) { /* 卸载清理 */ }
+        }
+        memoryReqRef.current += 1;
+      }, []);
+
+      /* 默认把趋势条滚到最新一轮；切换时间范围/筛选后也回到最新。背景软刷新不打断当前滚动位置。 */
+      useEffect(() => {
+        if (!payload || visible.length === 0) return;
+        const node = chartScrollRef.current;
+        if (node) node.scrollLeft = node.scrollWidth;
+      }, [range, kind, payload === null, visible.length > 0]);
+
+      const head = h('div', { key: 'head', className: 'dmxb-tr-head' }, [
+        h('h3', { key: 'title', id: titleIdFinal, className: 'dmxb-tr-title' }, t('trTitle')),
+        h('div', { key: 'tools', className: 'dmxb-tr-headctl' }, [
+          h('div', { key: 'range', className: 'dmxb-tr-seg', role: 'group', 'aria-label': t('trRangeLabel') },
+            [['today', 'trToday'], ['7d', 'tr7d'], ['30d', 'tr30d']].map(pair => h('button', {
+              key: pair[0], type: 'button', className: 'dmxb-tr-segbtn',
+              'aria-pressed': range === pair[0] ? 'true' : 'false',
+              onClick: () => pickRange(pair[0])
+            }, t(pair[1])))),
+          h('button', {
+            key: 'refresh', type: 'button', className: 'dmxb-btn dmxb-tr-refresh',
+            disabled: busy, 'aria-busy': busy ? 'true' : 'false', onClick: retry
+          }, [
+            busy ? h(UmLevelBars, { key: 'busy', size: 14 }) : h(UiIcon, { key: 'ico', name: 'refresh' }),
+            h('span', { key: 'l' }, t('refresh'))
+          ])
+        ])
+      ]);
+
+      let body = null;
+      if (status === 'loading' && !payload) {
+        body = h('div', { key: 'state', className: 'dmxb-tr-state', role: 'status', 'aria-live': 'polite' }, [
+          h(UmTideRing, { key: 'spin', size: 34, period: 1.6 }),
+          h('span', { key: 't' }, t('reading'))
+        ]);
+      } else if (status === 'error' && !payload) {
+        body = h('div', { key: 'state', className: 'dmxb-tr-state is-error', role: 'alert' }, [
+          h('span', { key: 't' }, errorText || t('trLoadFailed')),
+          h('button', { key: 'retry', type: 'button', className: 'dmxb-btn', onClick: retry }, t('retry'))
+        ]);
+      } else if (payload) {
+        const inlineError = errorText
+          ? h('div', { key: 'inline-error', className: 'dmxb-tr-inlineerr', role: 'alert' }, [
+              h('span', { key: 't' }, errorText),
+              h('button', { key: 'b', type: 'button', className: 'dmxb-btn', onClick: retry }, t('retry'))
+            ])
+          : null;
+        const kpiItem = (key, label, valueNode, alert) => h('div', {
+          key, className: 'dmxb-tr-kpi', 'data-alert': alert || 'none'
+        }, [
+          h('dt', { key: 'l', className: 'dmxb-tr-klabel' }, label),
+          h('dd', { key: 'v', className: 'dmxb-tr-kvalue' }, valueNode)
+        ]);
+        const num = (key, text) => [h('b', { key: 'n', className: 'dmxb-tr-knum' }, text)];
+        const kpis = h('dl', { key: 'kpis', className: 'dmxb-tr-kpis' }, [
+          kpiItem('turns', t('trKpiTurns'), num('turns', formatTokenNumber(visible.length)), 'none'),
+          kpiItem('tokens', t('trKpiTokens'), [
+            h('b', { key: 'n', className: 'dmxb-tr-knum' }, formatTokenNumber(totalTokens)),
+            h('span', { key: 'u', className: 'dmxb-tr-kunit' }, 'Token')
+          ], 'none'),
+          kpiItem('warn', t('trKpiOver').replace('{n}', formatTokenNumber(thresholds.warn)), num('warn', formatTokenNumber(overWarnCount)), overWarnCount > 0 ? 'warn' : 'none'),
+          kpiItem('danger', t('trKpiOver').replace('{n}', formatTokenNumber(thresholds.danger)), num('danger', formatTokenNumber(overDangerCount)), overDangerCount > 0 ? 'danger' : 'none')
+        ]);
+        const filters = h('div', { key: 'filters', className: 'dmxb-tr-filters', role: 'group', 'aria-label': t('trFilterLabel') },
+          [['all', 'trFilterAll', counts.all], ['auto', 'trFilterAuto', counts.auto], ['tools', 'trFilterTools', counts.tools], ['over', 'trFilterOver', counts.over]].map(item => h('button', {
+            key: item[0], type: 'button', className: 'dmxb-tr-chipbtn',
+            'aria-pressed': kind === item[0] ? 'true' : 'false',
+            onClick: () => pickKind(item[0])
+          }, [
+            h('span', { key: 'l', className: 'dmxb-tr-chipl' }, t(item[1])),
+            h('span', { key: 'n', className: 'dmxb-tr-chipn' }, String(item[2]))
+          ])));
+        let content;
+        if (visible.length === 0) {
+          const noneEver = allTurns.length === 0;
+          content = h('div', { key: 'content', className: 'dmxb-tr-state dmxb-tr-empty' }, [
+            h('strong', { key: 't', className: 'dmxb-tr-state-t' }, noneEver ? t('trEmptyTitle') : t('trFilterEmptyTitle')),
+            h('span', { key: 'b', className: 'dmxb-tr-state-b' }, noneEver ? t('trEmptyBody') : t('trFilterEmptyBody'))
+          ]);
+        } else {
+          const bars = visible.slice().reverse();
+          const maxTokens = bars.reduce((max, turn) => Math.max(max, turn.memoryTokens), 0);
+          const topValue = Math.max(thresholds.danger, maxTokens);
+          const domain = topValue > 0 ? topValue * 1.08 : 1;
+          const pct = value => Math.max(0, Math.min(100, (value / domain) * 100));
+          const ticks = [{ value: 0, kind: 'zero' }];
+          if (thresholds.warn > 0) ticks.push({ value: thresholds.warn, kind: 'warn' });
+          if (thresholds.danger > thresholds.warn) ticks.push({ value: thresholds.danger, kind: 'danger' });
+          if (maxTokens > thresholds.danger) ticks.push({ value: topValue, kind: 'top' });
+          const barAria = turn => {
+            const parts = traceComposition(turn)
+              .filter(item => item.tokens > 0 || item.calls > 0)
+              .map(item => t('trBarPart')
+                .replace('{label}', t(TRACE_KIND_LABELS[item.kind] || 'trKindOther'))
+                .replace('{n}', formatTokenNumber(item.tokens)))
+              .join(' · ');
+            const alertKey = turn.alert === 'danger' ? 'trAlertAriaDanger' : turn.alert === 'warn' ? 'trAlertAriaWarn' : 'trAlertAriaNone';
+            const alertAria = t(alertKey)
+              .replace('{scope}', t('trScopeTurn'))
+              .replace('{n}', formatTokenNumber(turn.alert === 'danger' ? thresholds.danger : thresholds.warn));
+            return t('trBarAria')
+              .replace('{time}', traceTimeLabel(turn.startedAt, nowMs))
+              .replace('{tokens}', formatTokenNumber(turn.memoryTokens))
+              .replace('{alert}', alertAria)
+              .replace('{decision}', traceDecisionLabel(turn))
+              .replace('{parts}', parts);
+          };
+          const barNodes = bars.map((turn, index) => {
+            const pinned = pinnedId === turn.turnId;
+            const stack = traceComposition(turn).filter(item => item.tokens > 0);
+            const segs = stack.length > 0 ? stack : (turn.memoryTokens > 0 ? [{ kind: 'other', tokens: turn.memoryTokens }] : []);
+            return h('button', {
+              key: turn.turnId + ':' + index,
+              type: 'button',
+              className: 'dmxb-tr-bar' + (pinned ? ' is-pinned' : '') + (turn.memoryTokens === 0 ? ' is-zero' : ''),
+              'data-alert': turn.alert,
+              'aria-pressed': pinned ? 'true' : 'false',
+              'aria-label': barAria(turn),
+              onClick: () => setPinnedId(prev => (prev === turn.turnId ? '' : turn.turnId)),
+              onMouseEnter: () => setHoverId(turn.turnId),
+              onMouseLeave: () => setHoverId(prev => (prev === turn.turnId ? '' : prev)),
+              onFocus: () => setFocusId(turn.turnId),
+              onBlur: () => setFocusId(prev => (prev === turn.turnId ? '' : prev)),
+              onKeyDown: event => {
+                if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home' && event.key !== 'End') return;
+                event.preventDefault();
+                const node = event.currentTarget;
+                const scope = node && node.parentElement;
+                if (!scope) return;
+                const all = Array.prototype.slice.call(scope.querySelectorAll('.dmxb-tr-bar'));
+                const at = all.indexOf(node);
+                if (at < 0 || all.length === 0) return;
+                let next = at;
+                if (event.key === 'ArrowLeft') next = Math.max(0, at - 1);
+                else if (event.key === 'ArrowRight') next = Math.min(all.length - 1, at + 1);
+                else if (event.key === 'Home') next = 0;
+                else next = all.length - 1;
+                if (all[next] && all[next] !== node) all[next].focus();
+              }
+            }, [
+              h('span', {
+                key: 'stack', className: 'dmxb-tr-barstack', 'aria-hidden': true,
+                style: { height: turn.memoryTokens > 0 ? Math.max(pct(turn.memoryTokens), 1.2) + '%' : '0%' }
+              }, segs.map(seg => h('i', {
+                key: seg.kind, className: 'dmxb-tr-barseg', 'data-kind': seg.kind,
+                style: { flexGrow: String(seg.tokens) }
+              }))),
+              turn.memoryTokens === 0 ? h('span', { key: 'zero', className: 'dmxb-tr-zero', 'aria-hidden': true }) : null
+            ]);
+          });
+          const readoutParts = readoutTurn
+            ? traceComposition(readoutTurn).filter(item => item.tokens > 0).map(item => h('span', { key: item.kind, className: 'dmxb-tr-ro-part' }, [
+                h('i', { key: 'dot', className: 'dmxb-tr-swatch', 'data-kind': item.kind, 'aria-hidden': true }),
+                h('span', { key: 'l' }, t(TRACE_KIND_LABELS[item.kind] || 'trKindOther') + ' ' + formatTokenNumber(item.tokens) + ' Token')
+              ]))
+            : [];
+          const readoutNode = readoutTurn ? [
+            h('span', { key: 'when', className: 'dmxb-tr-ro-when' }, [
+              h('time', { key: 't', dateTime: readoutTurn.startedAt || undefined }, traceTimeLabel(readoutTurn.startedAt, nowMs)),
+              h('span', { key: 's', className: 'dmxb-tr-sess' }, traceShortSession(readoutTurn.sessionId))
+            ]),
+            h('strong', { key: 'tot', className: 'dmxb-tr-ro-total' }, formatTokenNumber(readoutTurn.memoryTokens) + ' Token'),
+            h(TraceAlertChip, { key: 'alert', alert: readoutTurn.alert, thresholds, scope: 'turn' }),
+            h('span', { key: 'dec', className: 'dmxb-tr-dec', 'data-decision': traceDecision(readoutTurn) }, traceDecisionLabel(readoutTurn))
+          ].concat(readoutParts) : [];
+          const chart = h('div', { key: 'chart', className: 'dmxb-tr-trend' }, [
+            h('div', { key: 'chead', className: 'dmxb-tr-chead' }, [
+              h('h4', { key: 'h', className: 'dmxb-tr-sub' }, t('trChartHeading')),
+              h('div', { key: 'legend', className: 'dmxb-tr-legend', role: 'list', 'aria-label': t('trLegendLabel') },
+                TRACE_KINDS.map(kindKey => h('span', { key: kindKey, className: 'dmxb-tr-legitem', role: 'listitem' }, [
+                  h('i', { key: 'dot', className: 'dmxb-tr-swatch', 'data-kind': kindKey, 'aria-hidden': true }),
+                  h('span', { key: 'l' }, t(TRACE_KIND_LABELS[kindKey]))
+                ])))
+            ]),
+            h('div', { key: 'readout', className: 'dmxb-tr-readout' }, readoutNode),
+            h('div', { key: 'plot', className: 'dmxb-tr-plot' }, [
+              h('div', { key: 'rail', className: 'dmxb-tr-rail', 'aria-hidden': true },
+                ticks.map(tick => h('span', {
+                  key: tick.kind, className: 'dmxb-tr-tick is-' + tick.kind, style: { bottom: pct(tick.value) + '%' }
+                }, formatTokenNumber(tick.value)))),
+              h('div', { key: 'scroll', className: 'dmxb-tr-scroll', ref: chartScrollRef },
+                h('div', { key: 'area', className: 'dmxb-tr-area', style: { '--tr-n': String(bars.length) } }, [
+                  h('i', { key: 'base', className: 'dmxb-tr-line is-base', 'aria-hidden': true }),
+                  thresholds.warn > 0 ? h('i', { key: 'warnline', className: 'dmxb-tr-line is-warn', 'aria-hidden': true, style: { bottom: pct(thresholds.warn) + '%' } }) : null,
+                  thresholds.danger > thresholds.warn ? h('i', { key: 'dangerline', className: 'dmxb-tr-line is-danger', 'aria-hidden': true, style: { bottom: pct(thresholds.danger) + '%' } }) : null,
+                  maxTokens > thresholds.danger ? h('i', { key: 'topline', className: 'dmxb-tr-line is-top', 'aria-hidden': true, style: { bottom: pct(topValue) + '%' } }) : null,
+                  h('div', { key: 'bars', className: 'dmxb-tr-bars', role: 'group', 'aria-label': t('trChartLabel') }, barNodes)
+                ].filter(Boolean)))
+            ]),
+            h('div', { key: 'xaxis', className: 'dmxb-tr-xaxis' }, bars.length === 1
+              ? [h('time', { key: 'one', dateTime: bars[0].startedAt || undefined }, traceTimeLabel(bars[0].startedAt, nowMs))]
+              : [
+                  h('time', { key: 'from', dateTime: bars[0].startedAt || undefined }, traceTimeLabel(bars[0].startedAt, nowMs)),
+                  h('time', { key: 'to', dateTime: bars[bars.length - 1].startedAt || undefined }, traceTimeLabel(bars[bars.length - 1].startedAt, nowMs))
+                ])
+          ]);
+          const renderMemoryDetail = (detail, detailId) => {
+            const entry = detail.phase === 'ready' ? detail.entry : null;
+            const tags = entry && Array.isArray(entry.tags) ? entry.tags : [];
+            let bodyNode = null;
+            if (detail.phase === 'loading') {
+              bodyNode = h('div', { key: 'loading', className: 'dmxb-tr-mem-state', role: 'status', 'aria-live': 'polite' }, [
+                h(UmTideRing, { key: 'spin', size: 22 }),
+                h('span', { key: 't' }, t('trMemoryLoading'))
+              ]);
+            } else if (entry) {
+              const meta = [];
+              tags.forEach((tag, i) => meta.push(h('span', { key: 'tag-' + i, className: 'dmxb-tr-mem-tag' }, '#' + tag)));
+              if (entry.updatedAt) {
+                meta.push(h('time', {
+                  key: 'updated', className: 'dmxb-tr-mem-time', dateTime: entry.updatedAt
+                }, t('updatedAt').replace('{time}', formatDay(entry.updatedAt))));
+              }
+              bodyNode = h('div', { key: 'body', className: 'dmxb-tr-mem-body' }, [
+                h('p', { key: 'value', className: 'dmxb-tr-mem-value' }, entry.value),
+                entry.reason ? h('p', { key: 'reason', className: 'dmxb-tr-mem-reason' }, [
+                  h('span', { key: 'k', className: 'dmxb-tr-mem-reason-k' }, t('trMemoryReason')),
+                  h('span', { key: 'v', className: 'dmxb-tr-mem-reason-v' }, entry.reason)
+                ]) : null,
+                meta.length > 0 ? h('div', { key: 'meta', className: 'dmxb-tr-mem-meta' }, meta) : null
+              ].filter(Boolean));
+            } else {
+              bodyNode = h('div', {
+                key: 'state', className: 'dmxb-tr-mem-state is-error',
+                role: detail.phase === 'error' ? 'alert' : 'status'
+              }, [
+                h('span', { key: 'msg' }, detail.phase === 'missing' ? t('trMemoryMissing') : t('trMemoryFailed')),
+                detail.phase === 'error'
+                  ? h('button', { key: 'retry', type: 'button', className: 'dmxb-btn dmxb-tr-mem-retry', onClick: retryMemoryDetail }, t('retry'))
+                  : null
+              ].filter(Boolean));
+            }
+            return h('div', {
+              key: 'memory', id: detailId, className: 'dmxb-tr-mem', role: 'region',
+              'aria-label': t('trMemoryRegionAria').replace('{id}', detail.id),
+              ref: memoryRegionRef, tabIndex: -1
+            }, [
+              h('div', { key: 'head', className: 'dmxb-tr-mem-head' }, [
+                h('div', { key: 'title', className: 'dmxb-tr-mem-title' }, [
+                  h('h5', { key: 'topic', className: 'dmxb-tr-mem-topic' }, entry && entry.topic ? entry.topic : t('trMemoryTitle')),
+                  h('code', { key: 'id', className: 'dmxb-tr-mem-id' }, detail.id)
+                ]),
+                h('button', {
+                  key: 'close', type: 'button', className: 'dmxb-tr-mem-close',
+                  'aria-label': t('close'), title: t('close'),
+                  onClick: () => closeMemoryDetail(true)
+                }, '\u00d7')
+              ]),
+              bodyNode
+            ]);
+          };
+          const renderCall = (turn, call, index) => {
+            const clock = traceClockSeconds(call.at);
+            const ids = call.ids.slice(0, TRACE_MAX_IDS);
+            const moreIds = call.ids.length - ids.length;
+            const callScope = turn.turnId + ':' + call.callId + ':' + index;
+            const detailDomId = uid + '-mem-' + String(turn.turnId).replace(/[^A-Za-z0-9_-]/g, '') + '-' + index;
+            const flags = [];
+            if (call.hasMore) flags.push(h('span', { key: 'more', className: 'dmxb-tr-flag', 'data-flag': 'more' }, t('trFlagMore')));
+            if (call.truncated) flags.push(h('span', { key: 'trunc', className: 'dmxb-tr-flag', 'data-flag': 'truncated' }, t('trFlagTruncated')));
+            if (call.degraded) flags.push(h('span', { key: 'deg', className: 'dmxb-tr-flag', 'data-flag': 'degraded' }, t('trFlagDegraded')));
+            if (call.error) flags.push(h('span', { key: 'err', className: 'dmxb-tr-flag is-error', 'data-flag': 'error' }, [
+              traceSmallIcon('M12 4l9 16H3zM12 10v5M12 17.5v.2'),
+              h('span', { key: 't' }, call.error)
+            ]));
+            if (call.degraded && call.degradedReason) flags.push(h('span', { key: 'reason', className: 'dmxb-tr-note' }, call.degradedReason));
+            const linked = ids.length > 0 ? h('div', {
+              key: 'linked', className: 'dmxb-tr-linked',
+              onKeyDown: event => {
+                if (event.key !== 'Escape' || !memoryDetailRef.current || memoryDetailRef.current.scope !== callScope) return;
+                event.preventDefault();
+                event.stopPropagation();
+                closeMemoryDetail(true);
+              }
+            }, [
+              h('div', { key: 'ids', className: 'dmxb-tr-ids' }, [
+                h('span', { key: 'l', className: 'dmxb-tr-ids-l' }, t('trIdsLabel'))
+              ].concat(
+                ids.map((id, i) => {
+                  const chipKey = callScope + ':' + id + ':' + i;
+                  const active = !!(memoryDetail && memoryDetail.scope === callScope && memoryDetail.chipKey === chipKey);
+                  const chipLabel = t('trOpenMemoryAria').replace('{id}', id);
+                  return h('button', {
+                    key: 'id-' + i, type: 'button', className: 'dmxb-tr-id', title: chipLabel,
+                    'aria-label': chipLabel, 'aria-expanded': active ? 'true' : 'false',
+                    ...(active ? { 'aria-controls': detailDomId } : {}),
+                    onClick: event => toggleMemoryDetail(id, { turnId: turn.turnId, scope: callScope, chipKey }, event.currentTarget)
+                  }, id);
+                }),
+                moreIds > 0 ? [h('span', { key: 'more', className: 'dmxb-tr-idmore', title: call.ids.slice(TRACE_MAX_IDS).join(' · ') }, '+' + moreIds)] : []
+              )),
+              memoryDetail && memoryDetail.scope === callScope ? renderMemoryDetail(memoryDetail, detailDomId) : null
+            ].filter(Boolean)) : null;
+            return h('li', { key: call.callId + ':' + index, className: 'dmxb-tr-call', 'data-kind': call.kind, 'data-alert': call.alert }, [
+              h('div', { key: 'head', className: 'dmxb-tr-call-head' }, [
+                h('span', { key: 'kind', className: 'dmxb-tr-kind' }, [
+                  h('i', { key: 'dot', className: 'dmxb-tr-swatch', 'data-kind': call.kind, 'aria-hidden': true }),
+                  h('span', { key: 'l' }, t(TRACE_KIND_LABELS[call.kind] || 'trKindOther'))
+                ]),
+                clock ? h('time', { key: 'clock', className: 'dmxb-tr-call-when', dateTime: call.at || undefined }, clock) : null,
+                h(TraceAlertChip, { key: 'alert', alert: call.alert, thresholds, scope: 'call' })
+              ].filter(Boolean)),
+              h('div', { key: 'metrics', className: 'dmxb-tr-metrics' }, [
+                h('span', { key: 'off', className: 'dmxb-tr-metric' }, [
+                  h('span', { key: 'l', className: 'dmxb-tr-mlabel' }, t('trOffset')),
+                  h('b', { key: 'v' }, traceOffsetMs(call.at, turn.startedAt) === null ? '—' : '+' + formatTokenNumber(traceOffsetMs(call.at, turn.startedAt)) + ' ms')
+                ]),
+                h('span', { key: 'count', className: 'dmxb-tr-metric' }, [
+                  h('span', { key: 'l', className: 'dmxb-tr-mlabel' }, t('trCountLabel')),
+                  h('b', { key: 'v' }, String(Math.round(call.returnedCount)))
+                ]),
+                h('span', { key: 'tok', className: 'dmxb-tr-metric', 'data-alert': call.alert }, [
+                  h('span', { key: 'l', className: 'dmxb-tr-mlabel' }, 'Token'),
+                  h('b', { key: 'v' }, formatTokenNumber(call.memoryTokens))
+                ]),
+                h('span', { key: 'dur', className: 'dmxb-tr-metric' }, [
+                  h('span', { key: 'l', className: 'dmxb-tr-mlabel' }, t('trDuration')),
+                  h('b', { key: 'v' }, formatMsValue(call.durationMs) + (call.durationMs === null ? '' : ' ms'))
+                ])
+              ]),
+              flags.length > 0 ? h('div', { key: 'flags', className: 'dmxb-tr-flags' }, flags) : null,
+              linked
+            ].filter(Boolean));
+          };
+          const renderRow = (turn, index) => {
+            const open = !!expanded[turn.turnId];
+            const detailId = uid + '-d-' + index;
+            const decision = traceDecision(turn);
+            const decisionText = traceDecisionLabel(turn);
+            const preview = turn.queryPreview;
+            const comp = traceComposition(turn).filter(item => item.calls > 0);
+            const metaNodes = [];
+            if (preview) metaNodes.push(h('span', { key: 'dec', className: 'dmxb-tr-dec', 'data-decision': decision }, decisionText));
+            if (comp.length > 0) {
+              comp.forEach(item => metaNodes.push(h('span', { key: item.kind, className: 'dmxb-tr-comp' }, [
+                h('i', { key: 'dot', className: 'dmxb-tr-swatch', 'data-kind': item.kind, 'aria-hidden': true }),
+                h('span', { key: 'l' }, t(TRACE_KIND_LABELS[item.kind] || 'trKindOther') + ' ' + item.calls)
+              ])));
+            } else {
+              metaNodes.push(h('span', { key: 'none', className: 'dmxb-tr-comp is-none' }, t('trNoCalls')));
+            }
+            metaNodes.push(h('span', { key: 'ret', className: 'dmxb-tr-returned' }, t('trReturned').replace('{n}', String(Math.round(turn.returnedCount)))));
+            return h('div', {
+              key: turn.turnId + ':' + index, className: 'dmxb-tr-item' + (open ? ' is-open' : ''), 'data-alert': turn.alert
+            }, [
+              h('button', {
+                key: 'row', type: 'button', className: 'dmxb-tr-row',
+                ref: node => { if (node) rowRefs.current[turn.turnId] = node; },
+                'aria-expanded': open ? 'true' : 'false',
+                'aria-controls': detailId,
+                onClick: () => toggleTurn(turn.turnId),
+                onKeyDown: event => {
+                  if (event.key === 'Escape' && open) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    collapseTurn(turn.turnId);
+                  }
+                }
+              }, [
+                h('span', { key: 'when', className: 'dmxb-tr-when' }, [
+                  h('time', { key: 't', className: 'dmxb-tr-when-t', dateTime: turn.startedAt || undefined }, traceTimeLabel(turn.startedAt, nowMs)),
+                  h('span', { key: 's', className: 'dmxb-tr-sess' }, traceShortSession(turn.sessionId))
+                ]),
+                h('span', { key: 'main', className: 'dmxb-tr-main' }, [
+                  h('span', { key: 'q', className: 'dmxb-tr-query' + (preview ? '' : ' is-state'), title: preview || undefined }, preview || decisionText),
+                  h('span', { key: 'meta', className: 'dmxb-tr-meta' }, metaNodes)
+                ]),
+                h('span', { key: 'tokens', className: 'dmxb-tr-tokens', 'data-alert': turn.alert }, [
+                  h('b', { key: 'n' }, formatTokenNumber(turn.memoryTokens)),
+                  h('span', { key: 'u' }, 'Token')
+                ]),
+                h(TraceAlertChip, { key: 'alert', alert: turn.alert, thresholds, scope: 'turn' }),
+                h('span', { key: 'chev', className: 'dmxb-tr-chev', 'aria-hidden': true },
+                  h('svg', { viewBox: '0 0 24 24', width: 16, height: 16, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round' },
+                    h('path', { d: 'M9 6l6 6-6 6' })))
+              ]),
+              h('div', {
+                key: 'detail', id: detailId, className: 'dmxb-tr-detail', role: 'region',
+                'aria-label': t('trDetailTitle'), hidden: !open,
+                onKeyDown: event => {
+                  if (event.key === 'Escape' && open) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    collapseTurn(turn.turnId);
+                  }
+                }
+              }, turn.calls.length === 0
+                ? h('p', { key: 'empty', className: 'dmxb-tr-nocalls' }, t('trNoCallsDetail'))
+                : [
+                    h('div', { key: 'dhead', className: 'dmxb-tr-dhead' }, [
+                      h('span', { key: 'l', className: 'dmxb-tr-dtitle' }, t('trDetailTitle')),
+                      h('span', { key: 'c', className: 'dmxb-tr-dcount' }, t('trCallCount').replace('{n}', String(turn.callCount))),
+                      turn.status !== 'completed'
+                        ? h('span', { key: 's', className: 'dmxb-tr-dstatus', 'data-status': turn.status }, traceStatusLabel(turn.status))
+                        : null
+                    ].filter(Boolean)),
+                    h('ol', { key: 'calls', className: 'dmxb-tr-calls' }, turn.calls.map((call, ci) => renderCall(turn, call, ci)))
+                  ])
+            ]);
+          };
+          const list = h('div', { key: 'list', className: 'dmxb-tr-listwrap' }, [
+            h('div', { key: 'lhead', className: 'dmxb-tr-lhead' }, [
+              h('h4', { key: 'h', className: 'dmxb-tr-sub' }, t('trListTitle')),
+              h('span', { key: 'n', className: 'dmxb-tr-lcount' }, t('trListCount').replace('{n}', String(visible.length)))
+            ]),
+            h('div', { key: 'items', className: 'dmxb-tr-items' }, visible.map(renderRow)),
+            payload.hasMore && payload.nextCursor
+              ? h('div', { key: 'more', className: 'dmxb-tr-more' }, [
+                  moreError ? h('span', { key: 'err', className: 'dmxb-tr-moreerr', role: 'alert' }, moreError) : null,
+                  h('button', {
+                    key: 'btn', type: 'button', className: 'dmxb-btn dmxb-tr-morebtn',
+                    disabled: loadingMore, 'aria-busy': loadingMore ? 'true' : 'false', onClick: loadMore
+                  }, loadingMore ? t('reading') : (moreError ? t('retry') : t('trLoadMore')))
+                ].filter(Boolean))
+              : null
+          ]);
+          content = [
+            chart,
+            list
+          ];
+        }
+        body = [inlineError, kpis, filters, content].filter(Boolean);
+      }
+      return h('section', {
+        className: 'dmxb-card dmxb-trace', 'aria-labelledby': titleIdFinal, 'data-phase': status
+      }, [head, body].filter(Boolean));
+    }
+
     function BentoView(props) {
       const theme = normalizeTheme(props.theme);
       const cfg = props.cfg;
@@ -4930,6 +6424,8 @@ window.__ModuleLoader__.load({
       const toggleSec = name => setOpenSec(prev => ({ ...prev, [name]: !prev[name] }));
       const [showAll, setShowAll] = useState(false);
       const [copiedPath, setCopiedPath] = useState(false);
+      // 顶部手动刷新时，也让调用追踪栏目一起软刷新（与状态读取各自管理失败态）。
+      const [telemetryTick, setTelemetryTick] = useState(0);
       const copyTimer = useRef(null);
       const modalRef = useRef(null);
       // 索引里选中的条目：选中行铺磨砂底，再点一次取消。
@@ -5481,12 +6977,23 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({ target_free_ratio: 0.1 })
           });
           const payload = await response.json().catch(() => null);
+          const progress = payload && typeof payload === 'object' && payload.progress && typeof payload.progress === 'object'
+            ? payload.progress : null;
+          if (response.status === 409 || (progress && payload.ok === false)) {
+            const partialMerged = Number.isFinite(progress?.merged) ? progress.merged : 0;
+            setCapActNote(partialMerged > 0
+              ? t('capReclaimPartial').replace('{merged}', String(partialMerged))
+              : t('capReclaimBusy'));
+            if (props.onRefresh) props.onRefresh();
+            return;
+          }
           if (!response.ok || !payload || payload.ok === false) throw new Error('reclaim failed');
           const merged = Number.isFinite(payload.merged) ? payload.merged : 0;
           const removed = Number.isFinite(payload.removed) ? payload.removed : 0;
+          const trashed = Number.isFinite(payload.trashed) ? payload.trashed : merged + removed;
           setCapActNote(t('capReclaimDone')
             .replace('{merged}', String(merged))
-            .replace('{removed}', String(removed)));
+            .replace('{trashed}', String(trashed)));
           if (props.onRefresh) props.onRefresh();
         }
         catch {
@@ -5652,7 +7159,7 @@ window.__ModuleLoader__.load({
                 disabled: loading,
                 'aria-label': t('refresh'), title: t('refresh'),
                 'aria-busy': loading ? 'true' : 'false',
-                onClick: () => props.onRefresh && props.onRefresh()
+                onClick: () => { setTelemetryTick(v => v + 1); if (props.onRefresh) props.onRefresh(); }
               }, loading ? h(UmLevelBars, { key: 'l', size: 16 }) : h(UiIcon, { key: 'i', name: 'refresh' })),
               h('button', { key: 'switch', type: 'button', className: 'dmxb-btn dmxb-btn--view', onClick: () => props.onSwitch() },
                 h(Icon, { key: 'i', size: 14 }), h('span', { key: 't' }, t('atlasView'))),
@@ -5897,6 +7404,7 @@ window.__ModuleLoader__.load({
               ])))
             ]) : null
           ]),
+          h(MemoryTelemetry, { key: 'trace', refreshKey: telemetryTick }),
           h('div', { key: 'foot', className: 'dmxb-foot' }, [
             h('span', { key: 'l' }, t('bentoLocal')),
             h('span', { key: 'r', className: 'dmxb-foot-meta' }, [

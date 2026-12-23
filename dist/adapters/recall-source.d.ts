@@ -1,4 +1,5 @@
 import type { MemoryConfig } from '../config.js';
+import type { AssociativeRecallOptions } from '../core/associative.js';
 import type { DecayPolicy } from '../core/decay.js';
 import type { UtcInstant } from '../contracts.js';
 import type { HitRecorder } from './hit-recorder.js';
@@ -8,6 +9,8 @@ export interface FileRecallOptions {
     readonly config?: MemoryConfig;
     readonly decay?: DecayPolicy;
     readonly now?: () => UtcInstant;
+    /** 联想/语义选项；传 false 关闭语义增强（仍保留门控与置信校准）。 */
+    readonly associative?: AssociativeRecallOptions | false;
 }
 export interface FileRecallPluginOptions {
     /** 'admitted' 时不写注入时命中，改由事件重放消费者记账。 */
@@ -15,6 +18,16 @@ export interface FileRecallPluginOptions {
     readonly hitRecorder?: HitRecorder;
     /** 覆盖默认的注入即记钩子；admitted 的契约探测 / 降级由 `apply` 装配。 */
     readonly onInjected?: HarnessRecallOptions['onInjected'];
+    /** 2.6.0 有目的联想召回开关；默认 true。false 时回退 2.5 旧适配器路径（保持兼容/对照）。 */
+    readonly associative?: boolean;
+    /** 是否启用本地保守使用归因落盘（.runtime/usage）；默认 true。 */
+    readonly usageFeedback?: boolean;
+    /** 传给联想核心的语义选项（测试可注入 fake encoder / 关闭语义）。 */
+    readonly associativeOptions?: AssociativeRecallOptions;
+    /** 覆盖默认的保守归因输出端口。 */
+    readonly onUsage?: HarnessRecallOptions['onUsage'];
+    /** 召回遥测端口（供运行日志/调用追踪接线）。 */
+    readonly onTelemetry?: HarnessRecallOptions['onTelemetry'];
 }
 export declare function createFileRecall(options: FileRecallOptions): HarnessRecallOptions['recall'];
 /**

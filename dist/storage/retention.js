@@ -5,11 +5,13 @@
  * 配置里的数字，没有任何运行时含义。这里把它们接到实际的过期清理上：在归档锁内、
  * 每轮小时归档提交之后调用，只删除插件自己产出的历史文件，不碰 INDEX/正文/pending。
  */
-import { readdir, readFile, rm, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { epochMillis } from "../core/time.js";
 import { appendFileWithin } from "./containment.js";
+import { hitHourKey } from "./hits.js";
 import { pruneReceipts } from "./receipts.js";
+import { purgeExpiredTrash } from "./trash.js";
 import { advanceCursor, parseTransactionStem, readCursorHour } from "./transaction.js";
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -171,10 +173,53 @@ async function pruneTxn(root, base, maxAgeMs, nowMs) {
 }
 export async function pruneRetention(root, config, now) {
     const nowMs = Date.parse(now);
-    const removed = { backups: 0, shards: 0, journals: 0, trash: 0, quarantine: 0, expiredShards: 0, receipts: 0 };
+    const removed = { backups: 0, shards: 0, journals: 0, trash: 0, trashLegacy: 0, quarantine: 0, expiredShards: 0, receipts: 0 };
     removed.backups = await pruneWhere(join(root, 'backups'), config.backup_keep_days * DAY_MS, nowMs, entry => entry.isDirectory());
     removed.journals = await pruneTxn(root, join(root, '.txn'), config.snapshot_keep_h * HOUR_MS, nowMs);
-    removed.trash = await pruneWhere(join(root, 'trash'), config.trash_days * DAY_MS, nowMs);
+    // 回收站：受管存储 trash/trash.json 不按文件 mtime 整份删除；只有单条满 trash_days 才
+    // 永久清除，由 purgeExpiredTrash 在同一事务里更新存储并逐条写 trash-purged 审计。
+    try {
+        removed.trash = (await purgeExpiredTrash(root, config, now)).purged;
+    }
+    catch {
+        // 存储损坏/写失败时保留原样，不用“删文件”的方式清空；留给下一轮或人工处理。
+        removed.trash = 0;
+    }
+    // 旧版遗留或非受管的 trash/ 子项（如旧目录 old-bin）仍按 mtime 超保留期清理，但绝不碰受管存储 trash.json；
+    // 删除前逐条写审计（只记名字与年龄，不含内容）。trash/ 本身是符号链接/junction 时跳过，
+    // 不顺着链接列出或删除根外内容。
+    const trashKeepMs = config.trash_days * DAY_MS;
+    let trashInfo = null;
+    try {
+        trashInfo = await lstat(join(root, 'trash'));
+    }
+    catch {
+        trashInfo = null;
+    }
+    if (trashInfo !== null && trashInfo.isDirectory() && !trashInfo.isSymbolicLink()) {
+        for (const entry of await names(join(root, 'trash'))) {
+            if (entry.name === 'trash.json')
+                continue;
+            const path = join(root, 'trash', entry.name);
+            let mtime = Number.POSITIVE_INFINITY;
+            try {
+                mtime = (await lstat(path)).mtimeMs;
+            }
+            catch {
+                continue;
+            }
+            if (!Number.isFinite(mtime) || nowMs - mtime <= trashKeepMs)
+                continue;
+            try {
+                await appendFileWithin(root, 'reconcile.log', `${now} trash-legacy-pruned name=${entry.name} ageDays=${Math.floor((nowMs - mtime) / DAY_MS)}\n`);
+                await rm(path, { recursive: true, force: true });
+                removed.trashLegacy += 1;
+            }
+            catch {
+                // 删不掉/写不了审计时保留，下轮再试。
+            }
+        }
+    }
     // hits/consumed 是两层目录：先按 session 展开，再逐分片判断。
     const consumedRoot = join(root, 'hits', 'consumed');
     for (const session of await names(consumedRoot)) {
@@ -207,6 +252,19 @@ export async function pruneRetention(root, config, now) {
     }
     // 未消费目录下超过保留期仍未被归档取走的孤儿/迟到分片：不能静默删有效命中，
     // 删除前把「会话/小时键/年龄」写进 reconcile.log 审计（不含命中原文）。
+    //
+    // 补跑保护：只有 hourKey 不晚于归档水线（cursor 所在小时）的分片才是「确认孤儿」；
+    // 尚未轮到归档的有效分片即使 mtime 很旧也保留。cursor 不存在（独立/旧调用）时退回
+    // 旧的 mtime 语义；cursor 损坏读不出时全部保守保留。
+    let watermarkKey;
+    try {
+        const cursor = await readCursorHour(root);
+        watermarkKey = cursor === null ? null : hitHourKey(cursor);
+    }
+    catch {
+        watermarkKey = undefined;
+    }
+    const shardHour = /^\d{4}-\d{2}-\d{2}-\d{2}$/;
     const hitsRoot = join(root, 'hits');
     for (const session of await names(hitsRoot)) {
         if (!session.isDirectory() || session.name === 'consumed' || session.name === 'quarantine')
@@ -219,6 +277,10 @@ export async function pruneRetention(root, config, now) {
             if (!Number.isFinite(mtime) || nowMs - mtime <= keepMs)
                 continue;
             const hourKey = entry.name.slice(0, -'.log'.length);
+            if (watermarkKey === undefined)
+                continue;
+            if (watermarkKey !== null && shardHour.test(hourKey) && hourKey > watermarkKey)
+                continue;
             try {
                 await appendFileWithin(root, 'reconcile.log', `${now} hits-expired-pruned session=${session.name} hour=${hourKey} ageDays=${Math.floor((nowMs - mtime) / DAY_MS)}\n`);
                 await rm(path, { force: true });

@@ -65,6 +65,7 @@ export async function runDueArchives(root, config, options = {}) {
     // 根策略落到调度/归档入口：不安全根且未显式放行时，连 .clock.json/告警报告也不写。
     assertRootWritable(root, { allowUnsafe: config.allow_unsafe_root === true });
     const stable = options.clockStable ?? await clockIsStable(root, now);
+    const log = options.log ?? createLogger(root);
     // 最后一个已结束的整点：当前整点减去一小时。
     const lastCompletedHour = new Date(epochMillis(archiveHour(now)) - HOUR_MS).toISOString();
     let cursor = await readCursorHour(root);
@@ -107,7 +108,11 @@ export async function runDueArchives(root, config, options = {}) {
         truncated = Math.max(0, totalGap - hours.length);
     }
     const results = [];
-    for (const hour of hours) {
+    for (let index = 0; index < hours.length; index += 1) {
+        const hour = hours[index];
+        // 补跑水线：只有本次最后一小时且没有因 48h 上限截断时，归档水线才算追平；
+        // 中间小时全部延迟保留期清理，避免按墙钟/mtime 误删尚未轮到的有效命中分片。
+        const caughtUpAfterThis = index === hours.length - 1 && truncated === 0;
         // 单小时失败只影响该小时：记录原因后继续后续小时，避免一个坏分片/坏小时冻结整条归档链。
         // 失败小时未提交（cursor 不推进），其命中分片与待重放队列会由后续归档按迟到归并/重放补上。
         try {
@@ -118,9 +123,14 @@ export async function runDueArchives(root, config, options = {}) {
                 config,
                 runId: `${hour}#scheduler`,
                 counts: { gapHours: hours.length - 1 - results.length + truncated },
+                deferRetention: !caughtUpAfterThis,
             });
+            // 熔断裁剪/时钟告警：写进 .debug.log（结构化可见），并随结果返回给调用方。
+            if (outcome.archive.warning !== null && typeof log.warn === 'function')
+                log.warn('归档告警', { hour, warning: outcome.archive.warning });
             results.push({
                 hour, written: outcome.written, consumedPending: outcome.consumedPending,
+                ...(outcome.archive.warning === null ? {} : { warning: outcome.archive.warning }),
             });
         }
         catch (error) {

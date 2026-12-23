@@ -64,15 +64,19 @@ export function planHourlyArchive(input) {
     const transitionCounts = countTransitions(plan.transitions);
     const hot = plan.entries.filter(entry => entry.zone === 'hot').length;
     const faded = plan.entries.length - hot;
-    const reportLine = [
+    const reportParts = [
         formatArchiveHour(input.hour, config.display_timezone),
         `新增 ${counts.created} 更新 ${counts.updated} 冲突 ${counts.conflicted} `
             + `候选 ${transitionCounts.candidates} 移冷 ${transitionCounts.fadedOut} `
-            + `复活 ${transitionCounts.revived} 删除 ${transitionCounts.trashed}`,
+            + `复活 ${transitionCounts.revived} 移入回收站 ${transitionCounts.trashed}`,
         `热 ${hot} 冷 ${faded}`,
         `pending ${counts.pendingRows}`,
         `gap ${counts.gapHours}`,
-    ].join(' | ');
+    ];
+    // 熔断/时钟告警必须写进报告正文：之前 warning 只在返回对象里，报告与日志都看不到。
+    if (plan.warning !== null)
+        reportParts.push(plan.warning);
+    const reportLine = reportParts.join(' | ');
     return {
         entries: plan.entries,
         reportLine,
@@ -84,5 +88,6 @@ export function planHourlyArchive(input) {
         transitionCounts,
         // 归档层要靠它决定正文怎么搬、怎么删（移冷搬行、trash 删行）。
         transitions: plan.transitions,
+        trashReasons: plan.trashReasons,
     };
 }

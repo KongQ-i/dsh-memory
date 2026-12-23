@@ -52,7 +52,8 @@ export interface ExtractResult {
     /**
      * `truncated`：被 max-tokens 截断；
      * `invalid-output`：模型输出里找不到合法 JSON 数组（或模型没输出）。
-     * 两者都属于模型本轮没给出可用结果：保留缓冲、计入 3 次上限后放弃本轮，期间不推进水位。
+     * `model-error`：模型流以 error/aborted 结束（如提供方不支持请求参数、超时）。
+     * 三者都属于模型本轮没给出可用结果：保留缓冲、计入 3 次上限后放弃本轮，期间不推进水位。
      */
     readonly skipped?: 'busy' | 'too-few' | 'no-text' | 'idle' | 'empty' | 'no-output' | 'truncated' | 'invalid-output' | 'model-error';
     readonly written?: number;

@@ -16,7 +16,16 @@ import { rankRecallByTokens } from './ranking.ts';
 import { matchTags, normalizeToken } from './text-match.ts';
 import { tokenizeSource } from './tokenize.ts';
 
-export { countSummaryWordHits, matchTags, normalizeToken, parseTimeHint, type TimeHint } from './text-match.ts';
+export {
+  countSummaryWordHits,
+  findTagPhraseSpans,
+  matchTags,
+  normalizeToken,
+  parseTimeHint,
+  splitSummaryWords,
+  type TimeHint,
+  type TimeWindowRange,
+} from './text-match.ts';
 
 export interface RecallQuery {
   readonly tokens: readonly string[];

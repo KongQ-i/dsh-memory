@@ -139,9 +139,9 @@ test('B2：最短的自然查询仍可召回复合标签 exact，摘要-only 不
   const exact = run(entries, '配色');
   assert.equal(exact[0].id, 't1');
   assert.equal(exact[0].match, 'exact');
-  const summaryOnly = run(entries, '说明');
-  assert.equal(summaryOnly[0].id, 't2');
-  assert.equal(summaryOnly[0].match, 'exact'); // 标签「说明」exact
+  // 2.6.0 R1：`说明` 属于 WEAK_TERMS/弱指令词，不能单独取得资格；即使条目有同名标签，
+  // 仅弱词命中也不得仅凭弱词过线（旧行为「说明」单独查询召回 t2 已按新规则废弃）。
+  assert.deepEqual(run(entries, '说明'), []);
   const bySummary = run([entry('s', { tags: ['杂项'], summary: '提到配色但没有对应标签' })], '配色');
   assert.equal(bySummary.length, 1);
   assert.equal(bySummary[0].match, 'summary');

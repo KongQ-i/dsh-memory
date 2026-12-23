@@ -17,13 +17,16 @@ import { randomUUID } from 'node:crypto';
 import { resolvePluginConfig, DEFAULT_CONFIG, CAPACITY_TIERS } from '../config.ts';
 import type { MemoryConfig } from '../config.ts';
 import { assertRootWritable, checkMemoryRoot, isWithin, registerRootPolicy } from '../storage/paths.ts';
-import { reclaimSpace } from '../storage/reclaim.ts';
+import { isReclaimConflictError, reclaimSpace } from '../storage/reclaim.ts';
 import { writeFileAtomic } from '../storage/atomic.ts';
 import { withArchiveLock } from '../storage/lock.ts';
 import { recoverTransactions } from '../storage/transaction.ts';
 import { readIndexStatus } from '../storage/status.ts';
+import { readEntry } from '../storage/repository.ts';
 import { createLogger } from '../log.ts';
 import type { PluginLogger } from '../log.ts';
+import { getTelemetry } from '../core/telemetry.ts';
+import { bridgePluginLogger, logRuntimeEvent, readPluginVersion } from '../core/runtime-log.ts';
 import { autoExtractRunId, createAutoExtractor } from '../adapters/auto-extract.ts';
 import { inboxEntryDigest, readInbox, updateInboxStatus } from '../storage/inbox.ts';
 import { rememberCandidate } from '../storage/remember.ts';
@@ -37,6 +40,8 @@ import { createMemoryTools } from './tools.ts';
 export const STATUS_PATH = '/plugins/dsh-memory/status';
 export const CONFIG_PATH = '/plugins/dsh-memory/config';
 export const RECLAIM_PATH = '/plugins/dsh-memory/reclaim';
+export const TELEMETRY_PATH = '/plugins/dsh-memory/telemetry';
+export const ENTRY_PATH = '/plugins/dsh-memory/entry';
 
 export interface MemoryPluginConfig {
   /** 专属记忆根目录；默认 `~/.dsh/memory`。 */
@@ -558,7 +563,22 @@ export function apply(ctx: PluginHostContext, config: MemoryPluginConfig = {}): 
   const root = resolveMemoryRoot(effective.memory_root);
   // 没有显式配置对象的辅助写入口（inbox 等）共用同一份根策略；启动时按当前配置登记。
   registerRootPolicy(root, effective.allow_unsafe_root === true);
-  const log: PluginLogger = createLogger(earlyRoot);
+  // 旧 .debug.log 句柄保持兼容；同时把 info/warn/error 桥接到受管 .runtime 结构化运行日志。
+  const log: PluginLogger = bridgePluginLogger(root, createLogger(earlyRoot));
+  void logRuntimeEvent(root, {
+    level: 'info',
+    category: 'lifecycle',
+    event: 'plugin.start',
+    message: 'dsh-memory 插件启动',
+    data: {
+      version: readPluginVersion(),
+      autoArchive: effective.auto_archive !== false,
+      autoImport: effective.auto_import !== false,
+      autoRecall: effective.auto_recall === true,
+      autoExtract: effective.auto_extract !== false,
+      autoConsolidate: effective.auto_consolidate !== false,
+    },
+  });
   log.info('apply', {
     root,
     mergedFromFile: Object.keys(sanitized),
@@ -575,7 +595,16 @@ export function apply(ctx: PluginHostContext, config: MemoryPluginConfig = {}): 
   let dailyTasksGate: Promise<void> = Promise.resolve();
   // 插件卸载（ctx.effect 清理）后后台维护任务不得再启动/写盘，避免和宿主清理根目录竞态。
   let disposed = false;
-  ctx.effect(() => () => { disposed = true; });
+  ctx.effect(() => () => {
+    disposed = true;
+    void logRuntimeEvent(root, {
+      level: 'info',
+      category: 'lifecycle',
+      event: 'plugin.stop',
+      message: 'dsh-memory 插件停止',
+      data: { version: readPluginVersion() },
+    });
+  });
   const afterStartupTick = (): Promise<void> => startupGate.then(() => new Promise<void>(resolve => {
     const timer = setTimeout(resolve, 0);
     timer.unref?.();
@@ -619,6 +648,121 @@ export function apply(ctx: PluginHostContext, config: MemoryPluginConfig = {}): 
       });
     },
   }));
+  // 调用追踪里点开的单条记忆：只读、同源、GET only，按精确 id 从 INDEX + 正文读取完整内容。
+  // 与 /status 的批量精简视图分开：完整正文只在用户主动点开某一条时才返回，且不写入任何日志。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: ENTRY_PATH,
+    resource: async (request?: Request) => {
+      const noStore = { 'cache-control': 'no-store' };
+      if (!isSameOrigin(request)) {
+        return Response.json({ ok: false, problem: '拒绝跨源请求' }, { status: 403, headers: noStore });
+      }
+      if (request?.method !== 'GET') {
+        return Response.json({ ok: false, problem: '只支持 GET' }, { status: 405, headers: { ...noStore, allow: 'GET' } });
+      }
+      let id = '';
+      try {
+        const ids = new URL(typeof request.url === 'string' ? request.url : ENTRY_PATH, 'http://127.0.0.1').searchParams.getAll('id');
+        if (ids.length === 1) id = (ids[0] ?? '').trim();
+      }
+      catch {
+        return Response.json({ ok: false, problem: '请求地址无效' }, { status: 400, headers: noStore });
+      }
+      if (id === '' || !/^[A-Za-z0-9._-]{1,64}$/.test(id) || id === '.' || id.includes('..')) {
+        return Response.json({ ok: false, problem: '记忆编号无效' }, { status: 400, headers: noStore });
+      }
+      await startupGate;
+      try {
+        const entry = await readEntry(root, id);
+        if (entry === null) {
+          return Response.json({ ok: false, problem: '记忆不存在或已被移除' }, { status: 404, headers: noStore });
+        }
+        return Response.json({
+          ok: true,
+          entry: {
+            id: entry.id,
+            topic: entry.key,
+            summary: entry.summary,
+            value: entry.value,
+            reason: entry.reason,
+            tags: entry.tags,
+            eventAt: entry.eventAt ?? '',
+            observedAt: entry.observedAt,
+            updatedAt: entry.updatedAt,
+          },
+        }, { headers: noStore });
+      }
+      catch {
+        log.warn('读取记忆详情失败', { id });
+        return Response.json({ ok: false, problem: '读取记忆失败' }, { status: 500, headers: noStore });
+      }
+    },
+  }));
+  // 调用追踪只读路由：GET only / 同源校验 / 参数校验 / 脱敏聚合；不回任何记忆正文或密钥。
+  ctx.effect(() => ctx.webServer.register({
+    kind: 'exact',
+    path: TELEMETRY_PATH,
+    handler: async (req, res) => {
+      const send = (code: number, payload: unknown, extraHeaders: Record<string, string> = {}): void => {
+        res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extraHeaders });
+        res.end(JSON.stringify(payload));
+      };
+      if (req.method !== 'GET') {
+        send(405, { ok: false, problem: '只支持 GET' }, { allow: 'GET' });
+        return;
+      }
+      if (refuseCrossOrigin(req, res))
+        return;
+      try {
+        await startupGate;
+        let url: URL;
+        try {
+          url = new URL(typeof req.url === 'string' ? req.url : TELEMETRY_PATH, 'http://127.0.0.1');
+        }
+        catch {
+          throw new RangeError('请求地址无效');
+        }
+        const readInt = (name: string, fallback: number, min: number, max: number): number => {
+          const values = url.searchParams.getAll(name);
+          if (values.length === 0)
+            return fallback;
+          if (values.length > 1)
+            throw new RangeError(`${name} 不能重复`);
+          const raw = (values[0] ?? '').trim();
+          if (!/^\d+$/.test(raw))
+            throw new RangeError(`${name} 必须是 ${min} 到 ${max} 的整数`);
+          const numeric = Number(raw);
+          if (!Number.isSafeInteger(numeric) || numeric < min || numeric > max)
+            throw new RangeError(`${name} 必须是 ${min} 到 ${max} 的整数`);
+          return numeric;
+        };
+        const days = readInt('days', 30, 1, 30);
+        const limit = readInt('limit', 30, 1, 100);
+        const beforeValues = url.searchParams.getAll('before');
+        if (beforeValues.length > 1)
+          throw new RangeError('before 不能重复');
+        const rawBefore = beforeValues.length === 1 ? (beforeValues[0] ?? '').trim() : '';
+        const result = await getTelemetry({
+          root, days, limit,
+          ...(rawBefore === '' ? {} : { before: rawBefore }),
+        });
+        if (!result.ok) {
+          send(500, { ok: false, problem: result.problem ?? '遥测数据读取失败' });
+          return;
+        }
+        send(200, result);
+      }
+      catch (error) {
+        if (error instanceof RangeError || error instanceof TypeError) {
+          send(400, { ok: false, problem: error instanceof Error ? error.message : '查询参数无效' });
+          return;
+        }
+        log.warn('遥测读取失败', { message: errorMessage(error) });
+        send(500, { ok: false, problem: '遥测读取失败' });
+      }
+    },
+  }), 'dsh-memory telemetry');
   // 面板内的设置界面读写这里。resource 路由只接 GET/HEAD，POST 必须用 handler 自己接管响应。
   // inbox：待确认候选的读取与裁决
   ctx.effect(() => ctx.webServer.register({
@@ -1089,7 +1233,7 @@ export function apply(ctx: PluginHostContext, config: MemoryPluginConfig = {}): 
     log.info('自动归档已启用');
     // 调度器在归档锁内恢复未完成事务，恢复结束才补跑归档；它的启动 Promise 就是写入门闩。
     startupGate = Promise.resolve(
-      startArchiveLifecycle(ctx as unknown as Parameters<typeof startArchiveLifecycle>[0], root, resolved) as unknown as Promise<void> | void,
+      startArchiveLifecycle(ctx as unknown as Parameters<typeof startArchiveLifecycle>[0], root, resolved, { log }) as unknown as Promise<void> | void,
     ).then(() => undefined, error => {
       log.error('自动归档启动失败', { message: errorMessage(error) });
     });
@@ -1263,17 +1407,29 @@ export function apply(ctx: PluginHostContext, config: MemoryPluginConfig = {}): 
           targetFreeRatio: rawRatio,
         });
         // 透传 reclaimSpace 的返回值；skipped 只在它给出时出现（无可回收条目等）。
-        const { merged, removed, rows, capacity, skipped } = result ?? ({} as Awaited<ReturnType<typeof reclaimSpace>>);
+        const { merged, removed, trashed, rows, capacity, skipped } = result ?? ({} as Awaited<ReturnType<typeof reclaimSpace>>);
         send(200, {
           ok: true,
           merged,
           removed,
+          trashed,
           rows,
           capacity,
           ...(skipped === undefined ? {} : { skipped }),
         });
       }
       catch (error) {
+        if (isReclaimConflictError(error)) {
+          log.warn('空间回收冲突', { code: error.code, progress: error.progress });
+          send(409, {
+            ok: false,
+            code: error.code,
+            busy: error.busy,
+            problem: error.message,
+            progress: error.progress,
+          });
+          return;
+        }
         log.error('空间回收失败', { message: errorMessage(error) });
         send(500, { ok: false, problem: errorCategory(error, '空间回收失败') });
       }

@@ -65,15 +65,15 @@ test('总容量超限时真的删条目，而不是只移冷', () => {
         entry('f4', 'faded', 400),
     ];
     const plan = planCapacity({ entries, now: NOW, clockStable: true, config });
-    assert.equal(plan.transitions.length, 2, '超出 2 条就该删 2 条');
+    // 2.6.0 满库缓冲：超出 2 条回收后恰好停在 5 == memory_max_entries，
+    // 再按容量约 5%（至少 1 条）回收最弱冷区腾出可写缓冲，使准入恢复。
+    assert.equal(plan.transitions.length, 3, '超出 2 条 + 满库缓冲 1 条');
     assert.ok(plan.transitions.every(t => t.kind === 'trash'), '总容量压力必须走删除通道');
-    assert.equal(plan.entries.length, 5, '删完正好等于总容量');
+    assert.equal(plan.entries.length, 4, '删完留出 1 条缓冲');
     // 先删冷区，且冷区里最弱的先走
     const trashed = plan.transitions.map(t => t.id).sort();
-    assert.deepEqual(trashed, ['f1', 'f2']);
-    // 删完正好等于上限：新增仍被挡住（admit 判 >=），所以暂停标志必须为 true。
-    // 旧断言写 false，让「库已顶到上限」在报告里看不见。
-    assert.equal(plan.admissionPaused, true);
+    assert.deepEqual(trashed, ['f1', 'f2', 'f3']);
+    assert.equal(plan.admissionPaused, false, '留出缓冲后不再暂停准入');
 });
 
 test('总容量未超限时不产生任何删除', () => {

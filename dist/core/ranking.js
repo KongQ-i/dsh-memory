@@ -1,30 +1,39 @@
 /**
  * 方案 B 的统一确定性召回排序（B2/B3/B6/B13）。
  *
- * 打分框架（每段查询文本独立计算，全库语料只读）：
- * 1. 查询项 = 分词原子/二元组 + 语料标签短语（标签在查询原文里原样出现，如「记忆插件」
- *    「OpenCode Go」「dsh-memory」）。停用词不计权；指令/承接类填充词只给小权重；
- *    纯数字不入项；语料里从未出现的词（df=0）不计入分母，避免自然语言里的大量跨词碎片
- *    稀释所有候选的覆盖率。
+ * 打分框架（每段查询文本独立计算，全库语料只读；2.6.0 R1–R9 修订）：
+ * 1. 查询项 = 分词原子/二元组 + 语料标签短语（短语只在真实边界出现时建立，如「记忆插件」
+ *    「OpenCode Go」「dsh-memory」；C++/C#/F#/R 等单字母/符号标签按原始形态显式匹配）。
+ *    停用词不计权；指令/承接类填充词只给小权重；纯数字不入项；df=0 不入分母。
+ *    R1：只有实词项命中才能给候选资格；组长组合/承接词与弱指令词只作有限排序贡献。
  * 2. 词权 = 候选池全库文档频率的平滑 IDF（BM25 风格，df=N 时仍为正数，保证小库与
  *    短查询可用）× 段权重 × 填充词权重。
  * 3. 每个查询项对一篇记忆分别计算标签命中等级（exact=1，prefix=tag_prefix/tag_exact）
- *    与摘要命中（仅当 R ≥ summary_gate_strength）。覆盖率 = 命中词权 / 全部有效查询词权。
- * 4. 原始分 = (tag_exact × 标签覆盖率^0.4 + min(summary_per_word × 命中摘要词数, summary_cap)
- *    × 摘要覆盖率^0.5) × (0.4 + R)；标签 exact（含短语 exact）时再用
- *    exact_floor × 总覆盖率^0.4 兜底。覆盖率取凹幂：强而精的命中不被自然语言里的
- *    无关词拖死，而只靠通用词撑起的覆盖率依然很低，难以单独过线。
+ *    与摘要命中（仅当 R ≥ summary_gate_strength；摘要按文字种类拆词，中英紧邻可命中，
+ *    拉丁整词≥3 字母，不把 debugging 当 bug）。覆盖率 = 命中词权 / 全部有效查询词权。
+ * 4. 原始分 = (tag_exact × 标签覆盖率^0.51 + summaryScore) × (0.4 + R)；
+ *    summaryScore = min(summary_cap, summary_per_word × (summary_cap/summary_per_word)
+ *    × (摘要覆盖率^0.5 + 0.21 × 稀有词加成))，摘要槽位按解析后的配置动态计算；
+ *    标签 exact（含短语 exact）时再用 exact_floor × min(1, 总覆盖率/0.2) 兜底。
  * 5. 资格 = 该段基准分 ≥ recall_threshold（时间系数之前判一次，时间降分后不再二次砍）。
  *    绝对分数仍沿用原有配置的量纲，recall_threshold / tag_exact / tag_prefix / tag_assoc /
  *    summary_per_word / summary_cap / summary_gate_strength / exact_floor / display_timezone
  *    均照常生效（tag_assoc 与旧实现一样暂无提供者，不产生 assoc 命中）。
  *
- * 当前消息与历史：当前消息各段权重 1；历史轮次按调用方给定权重（默认越近越高、最高 0.5）。
- * - 只要当前消息有候选独立过线，只返回这些候选；历史只能按「历史分 × 权重」提升其中
- *   候选的顺序（旧话题相关但当前不相关的记忆不会混入）。当前消息 topical 时旧话题不越权。
- * - 当前消息没有任何候选独立过线（例如只说「继续」/「那个」）时，回退到历史：取在某一
- *   历史轮次上独立过线的候选，按「历史分 × 该轮权重」排序。资格仍在各段自身基准分上判定，
- *   段权重只影响顺序分（所以历史兜底返回的 score 可以低于阈值，与时间软降分同一口径）。
+ * 当前消息与历史（R2 保守分层 + R8 归因）：
+ * - 当前消息先由 continuation.ts 判定：剥离承接/礼貌/指代/程度/泛化动作词后没有具体内容
+ *   → 纯承接：只返回历史各段独立合格的候选（按「历史分 × 角色权重」计分）；当前弱词/
+ *   泛化动作的偶然命中一律不参赛，历史没有合格候选就返回空。
+ * - 还有具体新主题 → 只返回当前段独立合格的候选；历史只能在当前合格候选之间按
+ *   「历史分 × 权重」提序，绝不引入历史-only 旧话题；当前无合格就返回空。
+ * - 资格仍在各段自身基准分上判定，段权重只影响顺序分。R8：历史加权分实际高于当前分时，
+ *   score 与 match 都跟随实际贡献的历史通道；否则跟随当前通道。
+ *
+ * 时间提示（R6）：仅看当前消息原文；多个不连续时间窗按真实并集判定（空档日按窗外 ×0.85），
+ * 用「到/至/…」连接的是连续区间；「最近0天」按当天窗口。
+ *
+ * rankRecallDetails 暴露与 rankRecall 同序同分的来源/通道/基准分拆解（记录当前基础分、
+ * 历史加权分、实际采用来源），供有目的的两段式召回等上层复用，不改变 RecallResult 形状。
  *
  * 多样性（selectRecall）：先 rankRecall 得到已合格的相关性顺序，再只在合格集合内做
  * IDF 感知的 MMR（复用 retrieval.ts 的惰性实现），通用标签不会再让高相关条目互相推挤，
@@ -35,9 +44,11 @@
  */
 import { DEFAULT_CONFIG } from "../config.js";
 import { createDecayPolicy } from "./decay.js";
+import { classifyContinuation, hasContinuationMarker, isContinuationOnly, isGenericActionOnly } from "./continuation.js";
 import { iterateDiversifyRecall } from "./retrieval.js";
-import { countSummaryWordHits, parseTimeHint } from "./text-match.js";
-import { normalizePhrase, phraseAtoms, tokenize } from "./tokenize.js";
+import { countSummaryWordHits, findTagPhraseSpans, parseTimeHint, splitSummaryWords } from "./text-match.js";
+import { normalizePhrase, phraseAtoms, tokenize, tokenizeSource } from "./tokenize.js";
+export { classifyContinuation, hasContinuationMarker, isContinuationOnly, isGenericActionOnly };
 const TAG_EXPONENT = 0.51;
 const SUMMARY_EXPONENT = 0.5;
 const WEAK_TERM_WEIGHT = 0.15;
@@ -45,8 +56,6 @@ const HISTORY_WEIGHT_BASE = 0.5;
 const WINDOW_INSIDE = 1.25;
 const WINDOW_OUTSIDE = 0.85;
 const DEFAULT_LAMBDA = 0.35;
-/** 满覆盖的摘要通道可拿到的等价“满额命中词槽”数：默认 summary_cap / summary_per_word ≈ 3.33。 */
-const SUMMARY_CREDIT_SLOTS = DEFAULT_CONFIG.summary_cap / DEFAULT_CONFIG.summary_per_word;
 /** exact 兜底折扣：总命中覆盖率不足该比例时按比例线性折减，避免通用词 exact 标签白拿满额兜底。 */
 const EXACT_FLOOR_COVERAGE = 0.2;
 /** 语料内文档频率不超过该比例的词视为「高区分度词」。 */
@@ -82,43 +91,9 @@ const WEAK_TERMS = new Set([
     '检查', '查看', '看看', '分析', '说明', '解释', '告诉', '列出', '查找', '搜索', '查询',
     '帮我', '帮忙', '继续', '接着', '下一步', '开始', '好的', '再来',
 ]);
-/**
- * 承接/填充词表（用于判断当前消息是否只是「继续」「然后呢」这类依赖上文的指令）：
- * 去掉标点后若整句完全由这些词拼成，才允许在当前无命中时回退到历史主题。
- * 只要当前消息还带有任何其他实词（哪怕是库里查不到的新话题），就不会拿旧话题来凑数。
- */
-const CONTINUATION_WORDS = [
-    '继续推进', '继续完成', '继续处理', '继续执行', '继续一下', '继续做', '继续来', '继续吧',
-    '接着做', '接着来', '接着吧', '再来一次', '按原计划', '按计划', '照着做', '照做', '按这个来',
-    '按上面的来', '按前面的来', '按这个', '按上面', '按前面', '帮我', '帮忙', '下一步', '继续', '接着',
-    '然后', '往下', '开始', '好的', '可以', '再来', '看看', '试试', '一下', '刚才', '上面', '前面',
-    '那个', '这个', '这些', '那些', '同样', '一样', '如此', '这么', '那么', '这样', '那样', '推进',
-    '完成', '处理', '执行', '开始吧', '来吧', '做吧', '做', '弄', '搞', '干', '来', '再', '又', '也',
-    '就', '按', '照', '吧', '呢', '啊', '呀', '哦', '嗯', '好', '行', '是', '的', '了', '走起', '动手',
-    '今天', '昨天', '前天', '本周', '这周', '上周', '本月', '这个月', '上个月', '最近', '现在',
-].sort((left, right) => right.length - left.length);
-/** 当前消息是否只是承接/填充词（不含任何需要检索的新实词）。 */
-function isContinuationOnly(currentTexts) {
-    if (currentTexts.length === 0)
-        return true;
-    let rest = currentTexts.join('').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '');
-    let changed = true;
-    while (changed && rest !== '') {
-        changed = false;
-        for (const word of CONTINUATION_WORDS) {
-            if (rest.startsWith(word)) {
-                rest = rest.slice(word.length);
-                changed = true;
-                break;
-            }
-        }
-    }
-    return rest === '';
-}
 const DIGIT_ONLY = /^\p{N}+$/u;
 const HAN = /\p{Script=Han}/u;
 const HAN_RUN = /\p{Script=Han}+/gu;
-const ALNUM_RUN = /[\p{L}\p{N}]+/gu;
 const LETTER = /\p{L}/u;
 function isCjkTerm(term) {
     return HAN.test(term);
@@ -139,18 +114,34 @@ function countLetters(text) {
     }
     return count;
 }
+/**
+ * 归一化后只剩一个非 CJK 字母的标签（C++ / C# / F# / R ...）：
+ * 归一化会把 C++ 与 C# 都折叠成 c，因此这类标签不走普通归一化通道，
+ * 改用原文受控边界匹配（与 collectTagVocabulary / analyzeSegment 配合）。
+ */
+function isExplicitShortTag(normalized) {
+    if (normalized === '' || HAN.test(normalized))
+        return false;
+    return [...normalized].length === 1 && LETTER.test(normalized);
+}
 function prepareEntries(entries, now, decay) {
     return entries.map((entry) => {
         const tags = Array.isArray(entry.tags) ? entry.tags : [];
         const tagKeys = [...new Set(tags
                 .filter((tag) => typeof tag === 'string')
                 .map(tag => normalizePhrase(tag))
+                .filter(key => key !== '' && !isExplicitShortTag(key)))];
+        const rawTagKeys = [...new Set(tags
+                .filter((tag) => typeof tag === 'string')
+                .map(tag => tag.trim().toLowerCase())
                 .filter(key => key !== ''))];
         const summary = typeof entry.summary === 'string' ? entry.summary : '';
         const summaryLower = summary.toLowerCase();
         const summaryRuns = new Set();
-        for (const match of summaryLower.matchAll(ALNUM_RUN))
-            summaryRuns.add(match[0]);
+        // 与 countSummaryWordHits 同源：按文字种类拆段，拉丁/数字整词不吞并相邻汉字，
+        // 中英紧邻（“今天修复bug后重新发布”“已安装dsh-memory插件”）都能拿到英文 run。
+        for (const word of splitSummaryWords(summaryLower))
+            summaryRuns.add(word);
         const summaryPairs = new Set();
         for (const match of summaryLower.matchAll(HAN_RUN)) {
             const chars = [...match[0]];
@@ -161,6 +152,7 @@ function prepareEntries(entries, now, decay) {
             entry,
             tags,
             tagKeys,
+            rawTagKeys,
             summary,
             summaryLower,
             summaryRuns,
@@ -182,13 +174,46 @@ function collectTagVocabulary(prepared) {
                 continue;
             seen.add(rawLower);
             const normalized = normalizePhrase(tag);
-            if (normalized !== '')
+            if (normalized !== '' && !isExplicitShortTag(normalized))
                 vocabulary.push({ rawLower, normalized });
         }
     }
     return vocabulary;
 }
-function analyzeSegment(text, tokensOverride, vocabulary) {
+/** 语料里可作为「显式短标签」精确匹配的原始标签（小写原形，保留 ++ / # 等符号）。 */
+function collectExplicitTagVocabulary(prepared) {
+    const seen = new Set();
+    for (const doc of prepared) {
+        for (const rawTagKey of doc.rawTagKeys) {
+            if (isExplicitShortTag(normalizePhrase(rawTagKey)))
+                seen.add(rawTagKey);
+        }
+    }
+    return [...seen];
+}
+/** 显式短标签两侧必须是词边界：不能紧贴拉丁字母、数字或 ++/# 符号（CJK 紧邻算边界）。 */
+const EXPLICIT_TAG_NEIGHBOR = /[\p{Script=Latin}\p{N}+#]/u;
+function findExplicitTagSpans(textLower, rawTagKey) {
+    const spans = [];
+    if (rawTagKey === '')
+        return spans;
+    let from = 0;
+    while (from <= textLower.length - rawTagKey.length) {
+        const at = textLower.indexOf(rawTagKey, from);
+        if (at < 0)
+            break;
+        const end = at + rawTagKey.length;
+        const before = at > 0 ? textLower[at - 1] : undefined;
+        const after = end < textLower.length ? textLower[end] : undefined;
+        if ((before === undefined || !EXPLICIT_TAG_NEIGHBOR.test(before))
+            && (after === undefined || !EXPLICIT_TAG_NEIGHBOR.test(after))) {
+            spans.push({ start: at, end });
+        }
+        from = at + 1;
+    }
+    return spans;
+}
+function analyzeSegment(text, tokensOverride, vocabulary, explicitTags) {
     const tokens = tokensOverride !== undefined
         ? tokensOverride.filter((token) => typeof token === 'string')
         : tokenize(text ?? '');
@@ -198,6 +223,10 @@ function analyzeSegment(text, tokensOverride, vocabulary) {
     const normalizedTokens = new Set();
     for (const token of tokens)
         normalizedTokens.add(normalizePhrase(token));
+    const tokenDrafts = [];
+    // 只有带承接提示/弱指令的句子（「继续排查支付回调丢单」「检查…」）才把泛化动作词降为弱词；
+    // 普通查询（「灰度 发布 回滚」「灰度发布」）的原有打分口径完全不变（保持 R7/R8 既有分数）。
+    const softenGenericActions = hasContinuationMarker(text ?? '');
     for (const token of tokens) {
         if (token === '' || DIGIT_ONLY.test(token) || STOP_TERMS.has(token))
             continue;
@@ -210,10 +239,20 @@ function analyzeSegment(text, tokensOverride, vocabulary) {
         const han = cjk ? countHan(token) : 0;
         const chars = [...token];
         const summaryEligible = cjk ? han >= 2 : countLetters(token) >= 3;
+        // 弱词不只认单字面的 WEAK_TERMS：中文连续串 tokenize 还会产出整段组合词
+        // （如「继续检查」「继续排查这个问题」），按同一保守承接口径判定，避免组合写法
+        // 绕过弱词资格门；「发布」「修复」这类单独泛化动作词仍算实词（保持既有查询可用）。
+        const baseWeak = WEAK_TERMS.has(token) || isContinuationOnly([token]);
+        const genericOnly = !baseWeak && isGenericActionOnly(token);
+        tokenDrafts.push({ token, cjk, han, chars, summaryEligible, baseWeak, genericOnly });
+    }
+    for (const draft of tokenDrafts) {
+        const { token, cjk, han, chars, summaryEligible } = draft;
+        const weakTerm = draft.baseWeak || (draft.genericOnly && softenGenericActions);
         const term = {
             kind: 'token',
             text: token,
-            weak: WEAK_TERMS.has(token) ? WEAK_TERM_WEIGHT : 1,
+            weak: weakTerm ? WEAK_TERM_WEIGHT : 1,
             summaryEligible,
             longSummary: cjk && summaryEligible && !(han === 2 && chars.length === 2),
         };
@@ -221,6 +260,24 @@ function analyzeSegment(text, tokensOverride, vocabulary) {
     }
     const rawText = text ?? '';
     const rawLowerText = rawText.toLowerCase();
+    // C++ / C# / F# / R 这类归一化后只剩单个字母的标签：只有查询原文里按词边界显式
+    // 写出该原始标签时才生成查询项（保留 ++ / # 区分，单字母碎片不会泛化成普通查询词）。
+    if (rawLowerText !== '' && explicitTags.length > 0) {
+        for (const rawTagKey of explicitTags) {
+            if (tokenSeen.has(rawTagKey))
+                continue;
+            if (findExplicitTagSpans(rawLowerText, rawTagKey).length === 0)
+                continue;
+            tokenSeen.add(rawTagKey);
+            tokenTerms.push({
+                kind: 'token',
+                text: rawTagKey,
+                weak: 1,
+                summaryEligible: false,
+                longSummary: false,
+            });
+        }
+    }
     /** 已被短语概念覆盖的区间；区间内的大词组不再作为独立查询词重复计权。 */
     const covered = [];
     if (rawLowerText !== '' && vocabulary.length > 0) {
@@ -237,36 +294,28 @@ function analyzeSegment(text, tokensOverride, vocabulary) {
                 return false; // 查询本身就是这个标签/词：token 通道已能 exact
             return true;
         })
-            .map(tag => ({ tag, variants: [...new Set([tag.rawLower, phraseAtoms(tag.rawLower).join('-'), phraseAtoms(tag.rawLower).join('_'), phraseAtoms(tag.rawLower).join(' ')])] }))
+            .map(tag => ({
+            tag,
+            // 与 matchTags/hasTagPhrase 同源的真实短语边界（连字符/下划线/空格等价，CJK 紧邻算边界；
+            // dsh-memory-legacy / xdsh-memory / memory_recall_v2 / OpenCode GoPro / dsh-memoryx 不命中短标签）。
+            spans: findTagPhraseSpans(rawText, tag.rawLower),
+        }))
             .sort((left, right) => right.tag.rawLower.length - left.tag.rawLower.length || left.tag.rawLower.localeCompare(right.tag.rawLower));
         const phraseSeen = new Set();
         const isCovered = (start, end) => covered.some(span => start >= span.start && end <= span.end);
-        for (const { tag, variants } of candidates) {
+        for (const { tag, spans: matchedSpans } of candidates) {
             const p = tag.normalized;
             if (phraseSeen.has(p))
                 continue;
-            const spans = [];
-            for (const variant of variants) {
-                if (variant === '')
-                    continue;
-                let from = 0;
-                while (from <= rawLowerText.length - variant.length) {
-                    const at = rawLowerText.indexOf(variant, from);
-                    if (at < 0)
-                        break;
-                    const end = at + variant.length;
-                    if (!isCovered(at, end) && !spans.some(span => at >= span.start && end <= span.end))
-                        spans.push({ start: at, end });
-                    from = at + 1;
-                }
-            }
+            const spans = matchedSpans.filter(span => !isCovered(span.start, span.end)
+                && !matchedSpans.some(other => other !== span && other.start <= span.start && other.end >= span.end && (other.start !== span.start || other.end !== span.end)));
             if (spans.length === 0)
                 continue;
             phraseSeen.add(p);
             for (const span of spans)
                 covered.push(span);
-            const candidates = [...new Set([p, tag.rawLower, phraseAtoms(tag.rawLower).join(' ')])].filter(item => item !== '');
-            terms.push({ kind: 'phrase', weak: 1, normalized: p, summaryCandidates: candidates });
+            const summaryCandidates = [...new Set([p, tag.rawLower, phraseAtoms(tag.rawLower).join(' ')])].filter(item => item !== '');
+            terms.push({ kind: 'phrase', weak: 1, normalized: p, summaryCandidates });
         }
     }
     // 只出现在某个已选短语内部的大词组/词片段（如「记忆插件」里的「忆插」「插件」「回机」）不再单独计权；
@@ -368,6 +417,17 @@ function scoreSegment(prepared, terms, config) {
             for (const prefixIndex of tokenPrefixHits)
                 flagsFor(prefixIndex).prefix = true;
         }
+        // 显式短标签（C++ / C# / F# / R）：只按原始标签 key 精确匹配，不参与前缀与摘要泛化。
+        for (const rawTagKey of doc.rawTagKeys) {
+            const rawIndex = tokenIndex.get(rawTagKey);
+            if (rawIndex === undefined)
+                continue;
+            const term = terms[rawIndex];
+            if (term.kind !== 'token' || term.summaryEligible)
+                continue; // 只接受显式短标签项（不是普通可摘要/模糊词）
+            dfSeen.add(rawIndex);
+            flagsFor(rawIndex).exact = true;
+        }
         // 摘要：与 countSummaryWordHits 同口径——CJK 至少 2 个汉字按子串；拉丁/数字整词边界且至少 3 个字母。
         for (const run of doc.summaryRuns) {
             const index = tokenIndex.get(run);
@@ -423,6 +483,12 @@ function scoreSegment(prepared, terms, config) {
     const rareDf = Math.max(1, Math.floor(total * RARE_DF_RATIO));
     const idfMax = Math.log(1 + (total - 0.5) / 1.5);
     const prefixRatio = config.tag_exact > 0 ? Math.min(1, config.tag_prefix / config.tag_exact) : 0;
+    // 摘要槽位按解析后的配置动态计算：满覆盖时 summary_per_word × slots = summary_cap。
+    // 默认 summary_cap=2 / summary_per_word=0.6 仍是 3.333…，与旧默认分完全一致；
+    // 调大 summary_cap 或单独调大 summary_per_word 时都随当前配置生效、仍受 summary_cap 封顶。
+    const summaryCreditSlots = config.summary_per_word > 0
+        ? config.summary_cap / config.summary_per_word
+        : 0;
     for (let docIndex = 0; docIndex < prepared.length; docIndex += 1) {
         const docRecords = records[docIndex];
         if (docRecords.length === 0)
@@ -435,11 +501,13 @@ function scoreSegment(prepared, terms, config) {
         let hitWeighted = 0;
         let maxRareSummary = 0;
         let bestTag = null;
-        let matched = false;
+        let contentMatched = false;
         for (const record of docRecords) {
             const weight = importance[record.index] ?? 0;
             if (weight <= 0)
                 continue;
+            // 实词项（weak===1）才能给候选资格；弱词/承接词只作有限排序贡献（weight 已 ×0.15）。
+            const isContent = terms[record.index].weak >= 1;
             if (record.exact) {
                 tagWeighted += weight;
                 bestTag = 'exact';
@@ -454,7 +522,7 @@ function scoreSegment(prepared, terms, config) {
                 summaryWeighted += weight;
                 // 高区分度单词的摘要命中：按 idf 相对语料最大 idf 的比例记一个独立加成，
                 // 避免「一个很少见的词命中摘要，却因为查询里其它词多而被覆盖率压到线下」。
-                if ((df[record.index] ?? 0) <= rareDf && idfMax > 0) {
+                if (isContent && (df[record.index] ?? 0) <= rareDf && idfMax > 0) {
                     const ratio = (idfValues[record.index] ?? 0) / idfMax;
                     if (ratio > maxRareSummary)
                         maxRareSummary = ratio;
@@ -462,17 +530,19 @@ function scoreSegment(prepared, terms, config) {
             }
             if (record.exact || record.prefix || summaryHit) {
                 hitWeighted += weight;
-                matched = true;
+                if (isContent)
+                    contentMatched = true;
             }
         }
-        if (!matched)
+        // R1 资格门：只有弱词命中（没有任一段实词查询项命中）一律不合格，不产生 hit。
+        if (!contentMatched)
             continue;
         const tagCoverage = tagWeighted / queryMass;
         const summaryCoverage = summaryWeighted / queryMass;
         const hitCoverage = hitWeighted / queryMass;
         const tagScore = config.tag_exact * Math.pow(tagCoverage, TAG_EXPONENT);
         // 摘要通道：满覆盖拿满 summary_cap；summary_per_word 控制单位摘要权重（等价 ~cap/per_word 个满额词槽）。
-        const summaryScore = Math.min(config.summary_cap, config.summary_per_word * SUMMARY_CREDIT_SLOTS
+        const summaryScore = Math.min(config.summary_cap, config.summary_per_word * summaryCreditSlots
             * (Math.pow(summaryCoverage, SUMMARY_EXPONENT) + DISTINCTIVE_SUMMARY_WEIGHT * maxRareSummary));
         let base = (tagScore + summaryScore) * (0.4 + strength);
         if (bestTag === 'exact')
@@ -523,6 +593,14 @@ function normalizeQuery(query) {
 function withinWindow(createdMs, hint) {
     if (!Number.isFinite(createdMs))
         return false;
+    if (hint.windows !== undefined && hint.windows.length > 0) {
+        // 多个不连续时间窗按真实并集判定：位于首尾包络之间的空档日不算窗内。
+        return hint.windows.some((window) => {
+            const since = Date.parse(window.since);
+            const until = Date.parse(window.until);
+            return Number.isFinite(since) && Number.isFinite(until) && createdMs >= since && createdMs <= until;
+        });
+    }
     const since = Date.parse(hint.since);
     const until = Date.parse(hint.until);
     if (!Number.isFinite(since) || !Number.isFinite(until))
@@ -544,20 +622,17 @@ function toResult(doc, base, match, hint) {
 function sortResults(results) {
     return results.sort((left, right) => right.score - left.score || left.id.localeCompare(right.id));
 }
-/**
- * 统一纯相关性排序（不做 MMR）：全库 IDF 加权标签/摘要覆盖率 + 短语 exact + 当前/历史分级
- * + 时间软因子。只返回已过线的候选；时间系数可能让最终 score 低于 recall_threshold。
- */
-export function rankRecall(entries, query, now, decay, config) {
+function rankRecallOutcomes(entries, query, now, decay, config) {
     const resolved = config ?? DEFAULT_CONFIG;
     if (!Array.isArray(entries) || entries.length === 0)
-        return [];
+        return { prepared: [], hint: null, outcomes: [] };
     const policy = decay ?? createDecayPolicy(resolved);
     const parsed = normalizeQuery(query);
     if (parsed.current.length === 0 && parsed.history.length === 0)
-        return [];
+        return { prepared: [], hint: null, outcomes: [] };
     const prepared = prepareEntries(entries, now, policy);
     const vocabulary = collectTagVocabulary(prepared);
+    const explicitTags = collectExplicitTagVocabulary(prepared);
     const threshold = resolved.recall_threshold;
     // 时间提示只看当前用户消息原文，历史里旧的时间词不会重新生效。
     let hint = null;
@@ -568,7 +643,7 @@ export function rankRecall(entries, query, now, decay, config) {
     const currentBase = new Map();
     const currentQualified = new Set();
     for (const text of parsed.current) {
-        const terms = analyzeSegment(text, undefined, vocabulary);
+        const terms = analyzeSegment(text, undefined, vocabulary, explicitTags);
         const hits = scoreSegment(prepared, terms, resolved);
         for (const [index, hit] of hits) {
             const previous = currentBase.get(index);
@@ -581,13 +656,13 @@ export function rankRecall(entries, query, now, decay, config) {
     const historyBoost = new Map();
     const historyQualified = new Map();
     for (const item of parsed.history) {
-        const terms = analyzeSegment(item.text, undefined, vocabulary);
+        const terms = analyzeSegment(item.text, undefined, vocabulary, explicitTags);
         const hits = scoreSegment(prepared, terms, resolved);
         for (const [index, hit] of hits) {
             const weighted = hit.base * item.weight;
             const boosted = historyBoost.get(index);
-            if (boosted === undefined || weighted > boosted)
-                historyBoost.set(index, weighted);
+            if (boosted === undefined || weighted > boosted.base)
+                historyBoost.set(index, { base: weighted, match: hit.match });
             if (hit.base >= threshold) {
                 const qualified = historyQualified.get(index);
                 if (qualified === undefined || weighted > qualified.base)
@@ -595,23 +670,75 @@ export function rankRecall(entries, query, now, decay, config) {
             }
         }
     }
-    const results = [];
-    if (currentQualified.size > 0) {
-        // 当前消息能独立召回：历史只用来调整这些合格候选的相对顺序，不引入旧话题的纯历史命中。
+    // R2 保守分层：先判定当前消息是否只是纯承接。
+    // - 纯承接：只返回历史上独立合格的候选（按角色权重计分）；当前弱词/填充词的偶然命中
+    //   不再截胡，历史也没有合格候选就返回空。
+    // - 新主题：只返回当前段独立合格的候选（历史最多在这些候选之间调序）；当前没有合格
+    //   候选就返回空，绝不拿旧话题兜底。
+    const continuation = isContinuationOnly(parsed.current);
+    const outcomes = [];
+    if (continuation) {
+        for (const [index, qualified] of historyQualified) {
+            outcomes.push({
+                index,
+                base: qualified.base,
+                match: qualified.match,
+                source: 'history',
+                currentBase: currentBase.get(index)?.base ?? null,
+                historyBase: qualified.base,
+            });
+        }
+    }
+    else if (currentQualified.size > 0) {
         for (const index of currentQualified) {
             const currentHit = currentBase.get(index);
             const boosted = historyBoost.get(index);
-            const useHistory = boosted !== undefined && boosted > currentHit.base;
-            results.push(toResult(prepared[index], useHistory ? boosted : currentHit.base, currentHit.match, hint));
+            const useHistory = boosted !== undefined && boosted.base > currentHit.base;
+            outcomes.push({
+                index,
+                base: useHistory ? boosted.base : currentHit.base,
+                // R8：历史加权分实际提分（高于当前分）时，match 归因跟随实际贡献通道；
+                // 得分与排序口径保持与旧实现一致（仍是 max(当前分, 历史加权分)）。
+                match: useHistory ? boosted.match : currentHit.match,
+                source: useHistory ? 'history' : 'current',
+                currentBase: currentHit.base,
+                historyBase: boosted?.base ?? null,
+            });
         }
     }
-    else if (isContinuationOnly(parsed.current)) {
-        // 只有「继续 / 然后呢」这类完全依赖上文的承接指令，才在当前无命中时回退到历史主题；
-        // 明确的新问题（哪怕库里没有命中，如「量子纠缠 火星殖民」）保持空结果，不拿旧话题凑数。
-        for (const [index, qualified] of historyQualified)
-            results.push(toResult(prepared[index], qualified.base, qualified.match, hint));
-    }
-    return sortResults(results);
+    return { prepared, hint, outcomes };
+}
+function materializeDetails(prepared, outcomes, hint) {
+    const details = outcomes.map((outcome) => {
+        const doc = prepared[outcome.index];
+        const result = toResult(doc, outcome.base, outcome.match, hint);
+        return {
+            result,
+            source: outcome.source,
+            match: outcome.match,
+            base: outcome.base,
+            currentBase: outcome.currentBase,
+            historyBase: outcome.historyBase,
+        };
+    });
+    details.sort((left, right) => right.result.score - left.result.score || left.result.id.localeCompare(right.result.id));
+    return details;
+}
+/**
+ * 统一纯相关性排序（不做 MMR）：全库 IDF 加权标签/摘要覆盖率 + 短语 exact + 当前/历史分级
+ * + 时间软因子。只返回已过线的候选；时间系数可能让最终 score 低于 recall_threshold。
+ */
+export function rankRecall(entries, query, now, decay, config) {
+    const { prepared, hint, outcomes } = rankRecallOutcomes(entries, query, now, decay, config);
+    return materializeDetails(prepared, outcomes, hint).map(detail => detail.result);
+}
+/**
+ * 带来源/通道归因的排序入口：返回形状与 rankRecall 同序同分，额外附上每条结果实际
+ * 由当前段还是历史段提分、match 通道及基准分/历史加权分，供有目的的两段式召回复用。
+ */
+export function rankRecallDetails(entries, query, now, decay, config) {
+    const { prepared, hint, outcomes } = rankRecallOutcomes(entries, query, now, decay, config);
+    return materializeDetails(prepared, outcomes, hint);
 }
 /**
  * 旧 `RecallQuery` / `tokens` 形态的兼容入口：纯相关性（无 MMR），其余与 `rankRecall` 相同。
@@ -622,14 +749,21 @@ export function rankRecallByTokens(entries, tokens, now, decay, config, options 
     if (!Array.isArray(entries) || entries.length === 0)
         return [];
     const policy = decay ?? createDecayPolicy(resolved);
-    const tokenList = Array.isArray(tokens) ? tokens.filter((token) => typeof token === 'string') : [];
+    // R5：过滤/复制 tokens 之前先保住 tokenize() 的原文 WeakMap 关联（R3 短语边界与时间提示
+    // 都依赖原文）；手动过滤/拷贝后的无原文数组 undefined，安全降级到 tokens-only 规则。
+    const rawTokens = Array.isArray(tokens) ? tokens : [];
+    const explicitText = options.text !== undefined && options.text.trim() !== '' ? options.text : undefined;
+    const sourceText = explicitText ?? tokenizeSource(rawTokens);
+    const tokenList = rawTokens.filter((token) => typeof token === 'string');
     if (tokenList.length === 0)
         return [];
     const prepared = prepareEntries(entries, now, policy);
-    const vocabulary = options.text !== undefined && options.text.trim() !== '' ? collectTagVocabulary(prepared) : [];
-    const terms = analyzeSegment(options.text, tokenList, vocabulary);
+    const hasSourceText = sourceText !== undefined && sourceText.trim() !== '';
+    const vocabulary = hasSourceText ? collectTagVocabulary(prepared) : [];
+    const explicitTags = hasSourceText ? collectExplicitTagVocabulary(prepared) : [];
+    const terms = analyzeSegment(sourceText, tokenList, vocabulary, explicitTags);
     const hits = scoreSegment(prepared, terms, resolved);
-    const hint = parseTimeHint(tokenList, now, resolved.display_timezone, options.text);
+    const hint = parseTimeHint(tokenList, now, resolved.display_timezone, sourceText);
     const results = [];
     for (const [index, hit] of hits) {
         if (hit.base >= resolved.recall_threshold)

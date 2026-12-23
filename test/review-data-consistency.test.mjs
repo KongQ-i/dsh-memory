@@ -287,7 +287,7 @@ test('planHour/归档：容量回收与其它流转不重复作用于同一条�
         await writeFile(join(root, 'facts.md'), `${[bodies[1], bodies[2], bodies[3]].map(serializeBodyLine).join('\n')}\n`, 'utf8');
         await writeFile(join(root, 'faded.md'), `${[bodies[0], bodies[4]].map(serializeBodyLine).join('\n')}\n`, 'utf8');
         const hit = {
-            session: 's1', id: 'm-aaaaaaaaaaa', injectedAt: NOW, match: 'exact', score: 5, clue: 'strong', stage: 'injected',
+            session: 's1', id: 'm-aaaaaaaaaaa', injectedAt: NOW, match: 'exact', score: 5, clue: 'strong', stage: 'confirmed',
         };
         await writeFile(join(root, 'hits', 's1', '2026-12-07-10.log'), `${serializeHitLine(hit)}\n`, 'utf8');
 

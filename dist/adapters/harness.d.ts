@@ -3,6 +3,8 @@ import type { MessageId } from '@deepseek-ai/dsh-llm';
 import type { SessionEvent, SessionId, SessionSeq } from '@deepseek-ai/dsh-session';
 import type { MemoryConfig } from '../config.js';
 import type { RecallResult, UtcInstant } from '../contracts.js';
+import type { InjectionTier, MemoryInjectionPlan, RecallIntentDecision, RecallPurpose, SemanticReport } from '../core/associative.js';
+import type { DetectedUsageInput } from './usage-feedback.js';
 import type { TokenCodec } from './ports.js';
 export interface RecallMatch extends RecallResult {
     readonly clue: 'strong' | 'normal';
@@ -28,6 +30,8 @@ export interface RecallRequest {
      */
     readonly history?: readonly RecallHistorySegment[];
     readonly signal: AbortSignal;
+    /** associative 模式：harness 已做好的目的判定，召回端口可直接复用，避免二次判定漂移。 */
+    readonly intent?: RecallIntentDecision;
 }
 export interface InjectedRecall {
     readonly sessionId: SessionId;
@@ -40,6 +44,15 @@ export interface HarnessRecallOptions {
     readonly recall: (request: RecallRequest) => Promise<readonly RecallMatch[]>;
     /** 命中采集钩子；注入确认后调用。与"已提交事件重放"二选一，不要同时启用。 */
     readonly onInjected?: (info: InjectedRecall) => void | Promise<void>;
+    /**
+     * 2.6.0 有目的的两段式联想召回：目的门控 + 高置信紧凑卡 + 档位预算/溢出线索 + 保守使用归因。
+     * 默认 false 保持旧适配器契约逐字不变；真实接线（createFileRecallPlugin / apply）默认开启。
+     */
+    readonly associative?: boolean;
+    /** 上一轮回答里确认复现了注入记忆独有实体/关键词时回调（由 recall-source 落到 usage 记录）。 */
+    readonly onUsage?: (usage: DetectedUsageInput) => void | Promise<void>;
+    /** 召回判定遥测（给运行日志/调用追踪接线；失败不影响召回）。 */
+    readonly onTelemetry?: (event: RecallTelemetryEvent) => void | Promise<void>;
 }
 export interface MemoryRecallSource {
     readonly kind: 'dsh-memory-recall';
@@ -49,6 +62,32 @@ export interface MemoryRecallSource {
     /** 注入时刻；供面板与命中采集核对，重放侧以事件时间为准。 */
     readonly injectedAt: UtcInstant;
     readonly entries: readonly RecallMatch[];
+    /** associative 注入的紧凑卡计划（旧事件没有该字段 → 按 2.5 旧版渲染校验）。 */
+    readonly memoryPlan?: MemoryInjectionPlan;
+}
+/** 自动召回一次判定的结构化遥测事件（不含正文/完整问题；由 observability 接线落日志）。 */
+export interface RecallTelemetryEvent {
+    readonly at: UtcInstant;
+    readonly sessionId: string;
+    /** 本轮真实用户消息 id（claimed 中的最后一条真实用户消息）；缺省时由遥测侧回落推导。 */
+    readonly turnId?: string;
+    /** 当前真实用户文本（遥测侧负责脱敏截断；运行日志不写完整问题）。 */
+    readonly query?: string;
+    readonly trigger: 'auto';
+    readonly decision: 'injected' | 'zero' | 'skipped' | 'error';
+    readonly reason: string;
+    readonly purpose?: RecallPurpose | 'none';
+    readonly durationMs: number;
+    readonly candidateCount?: number;
+    readonly highCount?: number;
+    readonly injectedIds?: readonly string[];
+    readonly entryCount?: number;
+    readonly tier?: InjectionTier;
+    readonly budgetTokens?: number;
+    readonly estimatedTokens?: number;
+    readonly overflowCount?: number;
+    readonly upgradedToSafe?: boolean;
+    readonly semantic?: SemanticReport;
 }
 declare module '@deepseek-ai/dsh-llm' {
     interface MessageSourceMap {

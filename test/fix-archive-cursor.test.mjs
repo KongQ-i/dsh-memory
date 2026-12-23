@@ -52,9 +52,10 @@ test('调度器归档的是上一个已结束的整点，并消费那一小时�
         await mkdir(root, { recursive: true });
         await writeFile(join(root, 'INDEX.md'), serializeIndexTable([e]), 'utf8');
         await writeFile(join(root, 'facts.md'), `${serializeBodyLine(body('m-aaa00000001', '被召回的记忆', '这条记忆在 10:30 被注入过', base - 5 * DAY))}\n`, 'utf8');
+        // 2.6.0「实际用过才强化」：只有 confirmed / used 阶段计入强化，injected 只留观测。
         await appendHitLine(root, {
             session: 's1', id: 'm-aaa00000001', injectedAt: '2026-12-07T10:30:00.000Z',
-            match: 'exact', score: 3, clue: 'normal', stage: 'injected',
+            match: 'exact', score: 3, clue: 'normal', stage: 'confirmed',
         });
 
         // 11:00:01 触发：必须归档 10 点，而不是刚开始的 11 点。

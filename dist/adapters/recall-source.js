@@ -5,26 +5,70 @@
  * 或由已提交会话事件的重放消费者按 receipt 去重写入。
  */
 import { resolveConfig, resolvePluginConfig } from "../config.js";
+import { attachAssociativeOutcome, selectAssociativeRecall, } from "../core/associative.js";
+import { warmupAssociativeSemantic } from "../core/associative-semantic.js";
+import { readUsageReceipts, recordMemoryUse } from "../core/memory-use.js";
+import { recordRecallInjection, updateRecallDecision } from "../core/telemetry.js";
 import { createDecayPolicy } from "../core/decay.js";
-import { selectRecall } from "../core/ranking.js";
 import { readIndex } from "../storage/repository.js";
 import { createTokenCodec } from "../storage/tokens.js";
 import { resolveMemoryRoot } from "../plugin/host.js";
 import { acknowledgeAdmittedRecallEvent, createHitRecorder } from "./hit-recorder.js";
 import { createHarnessRecallPlugin, readAdmittedRecall } from "./harness.js";
+import { recordDetectedAnswerUsage } from "./usage-feedback.js";
+/** 每个进程/记忆根只做一次后台语义预热（不写记忆库，只加载模型并补齐向量缓存）。 */
+const WARMED_ROOTS = new Set();
+function startSemanticWarmupOnce(root) {
+    const key = root.toLowerCase();
+    if (WARMED_ROOTS.has(key))
+        return;
+    WARMED_ROOTS.add(key);
+    void (async () => {
+        try {
+            const entries = await readIndex(root);
+            await warmupAssociativeSemantic(entries.map(entry => ({
+                id: entry.id, topic: entry.topic, summary: entry.summary, tags: entry.tags,
+            })));
+        }
+        catch {
+            // 预热失败不影响确定性召回；下一轮自动降级为确定性路径。
+        }
+    })();
+}
 export function createFileRecall(options) {
     const config = resolveConfig(options.config ?? {});
     const decay = options.decay ?? createDecayPolicy(config);
     const clock = options.now ?? (() => new Date().toISOString());
+    const associativeOptions = options.associative === false
+        ? { semanticEnabled: false }
+        : (options.associative ?? {});
     return async (request) => {
         request.signal.throwIfAborted();
         const entries = await readIndex(options.root);
         request.signal.throwIfAborted();
-        // B6：自动与手工共用同一个 `selectRecall`——资格线（时间系数前）与相关性后置
-        // 多样性只在入口里判一次；返回的就是最终顺序，调用方不再按乘后 score 二次过滤或重排。
-        // 查询按「当前真实用户文本 + 旧→新的真实历史段」传入，由入口做分级加权（方案 B）。
-        const results = selectRecall(entries, { current: request.query, history: request.history ?? [] }, clock(), decay, config);
-        return results.map(result => ({ ...result, clue: 'normal' }));
+        // 2.6.0 有目的两段式联想第一段：selectAssociativeRecall 内部仍调用统一 `selectRecall`
+        // （R1–R9 的资格线/MMR/当前历史分层不动），在其上做置信/衰减/置顶校准、可选本地向量增强、
+        // 近重复与新旧冲突处理；返回的数组保持 selectRecall 同序同分同字段（元数据走 WeakMap），
+        // 因此手工工具/既有适配器契约不受影响。harness 只看元数据里的高置信候选与档位预算。
+        const current = request.current ?? (request.query.trim() === '' ? [] : [request.query]);
+        const history = request.history ?? [];
+        const selection = await selectAssociativeRecall(entries, { current, history }, clock(), decay, config, { ...associativeOptions, signal: request.signal });
+        const results = [];
+        for (const candidate of selection.matches) {
+            if (candidate.provenance === 'semantic')
+                continue; // 语义独有候选只参与第一段联想卡，不混进确定性候选全集
+            results.push({
+                id: candidate.id,
+                topic: candidate.topic,
+                summary: candidate.summary,
+                tags: candidate.tags,
+                strength: candidate.strength,
+                match: candidate.match,
+                score: candidate.score,
+                clue: 'normal',
+            });
+        }
+        return attachAssociativeOutcome(results, selection);
     };
 }
 /**
@@ -38,11 +82,115 @@ export function createFileRecallPlugin(root, config = resolveConfig(), options =
     const fallback = options.onInjected ?? (options.hitMode === 'admitted'
         ? undefined
         : recorder.onInjected);
+    const associative = options.associative !== false;
+    // 默认遥测接线：自动注入写 auto_recall 调用（完整注入块 Token 口径），
+    // 0 注入/跳过/错误写轮次判定与 recall.* 运行日志（不含正文/完整问题）。
+    // 任何写失败都被 telemetry 自身吞掉，不影响召回与对话。
+    const telemetrySink = options.onTelemetry ?? (associative
+        ? async (event) => {
+            try {
+                const turnId = event.turnId ?? null;
+                const common = {
+                    root, sessionId: event.sessionId, turnId, at: event.at, trigger: 'auto',
+                    ...(event.query === undefined ? {} : { query: event.query }),
+                };
+                if (event.decision === 'injected') {
+                    const ids = event.injectedIds ?? [];
+                    const hasMore = (event.overflowCount ?? 0) > 0;
+                    await recordRecallInjection({
+                        ...common,
+                        memoryTokens: event.estimatedTokens ?? 0,
+                        ids,
+                        returnedCount: event.entryCount ?? ids.length,
+                        durationMs: event.durationMs,
+                        hasMore,
+                        truncated: hasMore,
+                        // 模型/缓存尚未预热完成（NOT_READY:*）是启动期正常状态，不算失败降级。
+                        degraded: event.semantic?.available === false && event.semantic?.attempted === true
+                            && typeof event.semantic.degraded === 'string' && !event.semantic.degraded.startsWith('NOT_READY'),
+                    });
+                    await updateRecallDecision({
+                        ...common, decision: 'injected', reason: event.reason, ids,
+                    });
+                    return;
+                }
+                await updateRecallDecision({
+                    ...common,
+                    decision: event.decision === 'error' ? 'error' : event.decision === 'zero' ? 'zero' : 'skipped',
+                    reason: event.reason,
+                    ids: [],
+                });
+            }
+            catch {
+                // ignore
+            }
+        }
+        : undefined);
+    // 宿主挂载时后台预热本地向量模型并补齐缓存（测试进程不加载真实模型；显式关语义/自定义端口时不预热）。
+    if (associative && options.associativeOptions?.semanticEnabled !== false
+        && options.associativeOptions?.semantic === undefined
+        && process.env.NODE_TEST_CONTEXT === undefined) {
+        startSemanticWarmupOnce(root);
+    }
+    const onUsage = options.onUsage ?? (associative && options.usageFeedback !== false
+        ? async (usage) => {
+            // 0) 同一轮已有显式 memory_use 回执（非 local-answer）的 id 不再重复记：显式回执优先。
+            let ids = usage.ids;
+            try {
+                const since = typeof usage.recallInjectedAt === 'string' ? Date.parse(usage.recallInjectedAt) : NaN;
+                if (Number.isFinite(since)) {
+                    const receipts = await readUsageReceipts(root, { days: 1 });
+                    const explicit = new Set();
+                    for (const receipt of receipts) {
+                        if (receipt.source === 'local-answer')
+                            continue;
+                        if (Date.parse(receipt.at) < since)
+                            continue;
+                        for (const id of receipt.ids)
+                            explicit.add(id);
+                    }
+                    if (explicit.size > 0)
+                        ids = ids.filter(id => !explicit.has(id));
+                }
+            }
+            catch {
+                // 读回执失败时按本地归因结果照常记录（保守起见不阻断）。
+            }
+            if (ids.length === 0)
+                return;
+            const filtered = { ...usage, ids };
+            // 1) 走已有的使用回执通道（core/memory-use.ts）：写 .runtime/used-*.jsonl + confirmed 命中，
+            //    让小时归档只对“确认实际使用”的 id 强化（injected 不再自动续命）。
+            try {
+                await recordMemoryUse({
+                    root, ids, sessionId: filtered.sessionId, turnId: filtered.turnKey,
+                    source: 'local-answer', at: new Date().toISOString(),
+                });
+            }
+            catch {
+                // 归因写入失败不影响对话；下面仍落一份可审计明细。
+            }
+            // 2) 同步落本地的脱敏归因明细（.runtime/usage/usage-*.jsonl），供审计/离线评测与
+            //    `collectUsedUsage` 聚合；不含正文/回答全文。
+            try {
+                await recordDetectedAnswerUsage(root, filtered);
+            }
+            catch {
+                // ignore
+            }
+        }
+        : undefined);
     return createHarnessRecallPlugin({
         config,
         tokens: createTokenCodec(),
-        recall: createFileRecall({ root, config }),
+        recall: createFileRecall({
+            root, config,
+            ...(options.associativeOptions === undefined ? {} : { associative: options.associativeOptions }),
+        }),
+        associative,
         ...(fallback === undefined ? {} : { onInjected: fallback }),
+        ...(onUsage === undefined ? {} : { onUsage }),
+        ...(telemetrySink === undefined ? {} : { onTelemetry: telemetrySink }),
     });
 }
 // ---------------------------------------------------------------- B4 admitted 事件桥

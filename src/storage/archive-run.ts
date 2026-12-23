@@ -19,6 +19,7 @@ import type { MemoryConfig } from '../config.ts';
 import type { BodyLine, Candidate, Hit, IndexEntry, PendingEntry, UtcInstant } from '../contracts.ts';
 import { planHourlyArchive } from '../core/archive.ts';
 import type { ArchiveCounts, HourlyArchive } from '../core/archive.ts';
+import { createDecayPolicy } from '../core/decay.ts';
 import { hashContent } from '../core/journal.ts';
 import type { JournalOperation, PreparedTransaction } from '../core/journal.ts';
 import { isPendingStale, recoverPending } from '../core/pending.ts';
@@ -38,6 +39,11 @@ import { assertRootWritable } from './paths.ts';
 import { readQuotaUsage, recordQuotaCreated } from './quota.ts';
 import { pruneRetention } from './retention.ts';
 import { applyTransaction, commitTransaction, prepareTransaction, recoverBeforeWrite } from './transaction.ts';
+import {
+  TRASH_STORE, appendTrashEntries, emptyTrashStore, ensureTrashDir, makeTrashEntry,
+  readTrashStore, serializeTrashStore, trashInAuditLine,
+} from './trash.ts';
+import type { TrashEntry, TrashStore } from './trash.ts';
 
 export interface ArchiveRunOptions {
   /** 省略时按 now 归一到 UTC 整点。 */
@@ -50,6 +56,11 @@ export interface ArchiveRunOptions {
   readonly candidates?: readonly Candidate[];
   readonly counts?: Partial<ArchiveCounts>;
   readonly config?: MemoryConfig;
+  /**
+   * true 时本轮只提交归档，不执行保留期清理（补跑中间小时用：避免按墙钟/mtime
+   * 提前删掉尚未轮到消费的有效命中分片）。补跑水线追平后的最后一轮省略或传 false。
+   */
+  readonly deferRetention?: boolean;
 }
 
 export interface ArchiveOutcome {
@@ -335,6 +346,45 @@ export async function runHourlyArchive(root: string, options: ArchiveRunOptions)
       : serializeIndexTable(finalEntries);
     const reportOld = await readText(root, 'decay-report.md');
     const reportAfter = `${reportOld ?? ''}${archive.reportLine}\n`;
+    // 所有被移除的条目（自然到期/容量回收/冷区回收）先构造完整回收项；
+    // 写入回收站与 INDEX/正文移除在同一个事务里提交（失败回滚、崩溃重放补全）。
+    const removedTransitions = (archive.transitions ?? []).filter(transition => transition.after === null);
+    const trashEntries: TrashEntry[] = [];
+    if (removedTransitions.length > 0) {
+      const decayPolicy = createDecayPolicy(config);
+      for (const transition of removedTransitions) {
+        const before = transition.before;
+        const { strength } = decayPolicy.evaluate(before, options.now);
+        if (!Number.isFinite(strength) || strength < 0 || strength > 1)
+          throw new RangeError('衰减策略必须返回 [0, 1] 范围的 R');
+        const body = admitted.bodiesById.get(transition.id)
+          ?? bodies.find(item => item.id === transition.id)
+          ?? null;
+        const disposition = archive.trashReasons.get(transition.id) ?? { reason: 'natural' as const };
+        trashEntries.push(makeTrashEntry({
+          index: before,
+          body,
+          trashedAt: options.now,
+          reason: disposition.reason,
+          ...(disposition.detail === undefined ? {} : { detail: disposition.detail }),
+          strength,
+        }));
+      }
+    }
+    let trashBefore: { readonly raw: string | null; readonly store: TrashStore } = {
+      raw: null, store: emptyTrashStore(),
+    };
+    let trashAfter: string | null = null;
+    if (trashEntries.length > 0) {
+      trashBefore = await readTrashStore(root);
+      trashAfter = serializeTrashStore(appendTrashEntries(trashBefore.store, trashEntries));
+      await ensureTrashDir(root);
+    }
+    // 留痕文本：先取 planAdmit 产出的新文本（可能含 update/pending-full），再追加回收站移入审计。
+    const admittedReconcile = admitted.transaction.operations.find(operation => operation.target === 'reconcile.log');
+    const reconcileBase = admittedReconcile === undefined ? reconcileText : admittedReconcile.payload;
+    const trashAudit = trashEntries.map(trashInAuditLine).join('');
+    const reconcileAfter = trashAudit === '' ? reconcileBase : `${reconcileBase ?? ''}${trashAudit}`;
     const operations: JournalOperation[] = [];
     const add = (phase: JournalOperation['phase'], target: string, before: string | null, after: string | null): void => {
       if (after === null || after === before)
@@ -347,16 +397,15 @@ export async function runHourlyArchive(root: string, options: ArchiveRunOptions)
     add('index', 'INDEX.md', indexOld, indexAfter);
     for (const file of ['facts.md', 'faded.md'])
       add('body', file, bodyTexts[file] ?? null, finalBodies[file] ?? null);
-    // 顺序稳定：INDEX → 双正文 → pending → decay-report → reconcile 留痕 → 命中消费账本（最后）。
+    // 顺序稳定：INDEX → 双正文 → pending → decay-report → 回收站 → reconcile 留痕 → 命中消费账本（最后）。
     for (const operation of admitted.transaction.operations) {
       if (operation.target !== 'INDEX.md' && operation.phase !== 'body' && operation.target !== 'reconcile.log')
         operations.push({ ...operation, sequence: operations.length + 1 });
     }
     add('report', 'decay-report.md', reportOld, reportAfter);
-    for (const operation of admitted.transaction.operations) {
-      if (operation.target === 'reconcile.log')
-        operations.push({ ...operation, sequence: operations.length + 1 });
-    }
+    if (trashAfter !== null)
+      add('report', TRASH_STORE, trashBefore.raw, trashAfter);
+    add('report', 'reconcile.log', reconcileText, reconcileAfter);
     // 消费账本随同一事务提交：归档提交与分片搬移之间崩溃时，下一轮据此跳过已计入强化的分片。
     if (consumedShards.length > 0) {
       const ledgerBefore = ledger.raw;
@@ -385,12 +434,15 @@ export async function runHourlyArchive(root: string, options: ArchiveRunOptions)
         // 留待下一轮按账本补搬移；不把已提交的归档报成失败。
       }
     }
-    const pruned = await pruneRetention(root, config, options.now);
+    // 补跑中间小时不清理保留期：cursor 还落后于水线时，按墙钟/mtime 删未消费分片会
+    // 提前删掉尚未轮到消费的有效命中。追平后的最后一轮（或非补跑调用）才执行。
+    const pruned = options.deferRetention === true ? undefined : await pruneRetention(root, config, options.now);
     return {
       archive, consumedSessions: consumed, written: outcome.written, skipped: outcome.skipped,
       consumedPending, droppedStale, rejectedOverflow,
       consumedShards: consumedShards.map(item => `${item.session}/${item.hourKey}`),
-      quarantinedShards, pruned,
+      quarantinedShards,
+      ...(pruned === undefined ? {} : { pruned }),
     };
   });
 }

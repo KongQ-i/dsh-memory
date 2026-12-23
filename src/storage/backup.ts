@@ -33,6 +33,7 @@ import { writeFileAtomic } from './atomic.ts';
 import { mkdirWithinRealRoot, resolveWithinRealRoot, writeFileAtomicWithin, appendFileWithin } from './containment.ts';
 import { withArchiveLock } from './lock.ts';
 import { assertRootWritable, assertWithin } from './paths.ts';
+import { TRASH_STORE } from './trash.ts';
 
 export interface BackupManifest {
   readonly runId: string;
@@ -58,11 +59,15 @@ const BACKUP_FILES = [
   '.quota.json', 'hits/.receipts.json', 'reconcile.log',
   // D3：待确认箱与自动任务进度/水位/每日标记随备份一起打包、一起恢复；设置仍单独保存。
   'inbox.md', '.auto-import.json', '.consolidate.json', '.extract.json',
+  // 2.6.0：回收站是受管状态，随备份一致打包/恢复（旧备份没有该文件时恢复后一并清理，不留孤儿）。
+  TRASH_STORE,
 ];
 const TXN_DIR = '.txn';
 const HITS_DIR = 'hits';
 const MAX_BACKUP_FILES = 200;
 const MAX_BACKUP_FILE_BYTES = 8 * 1024 * 1024;
+/** 回收站存储是单文件合集，可能比普通正文大；仅对它放宽上限，其它受管文件仍是 8MB。 */
+const MAX_TRASH_STORE_BYTES = 64 * 1024 * 1024;
 /** 恢复结束时写入的追加式日志；不属于备份/快照/回滚范围，失败回滚时撤销本轮的追加。 */
 const RESTORE_LOG = 'restore.log';
 
@@ -403,7 +408,8 @@ async function readVerifiedBackup(backupDir: string): Promise<VerifiedBackup> {
     // realpath 级包含性：备份目录内的符号链接不能指向外面。
     const source = await resolveWithinRealRoot(backupDir, relative);
     const content = await readFile(source, 'utf8');
-    if (Buffer.byteLength(content, 'utf8') > MAX_BACKUP_FILE_BYTES)
+    const limit = relative === TRASH_STORE ? MAX_TRASH_STORE_BYTES : MAX_BACKUP_FILE_BYTES;
+    if (Buffer.byteLength(content, 'utf8') > limit)
       throw new RangeError(`备份文件超过大小上限：${relative}`);
     if (sha256(content) !== expected)
       throw new Error(`备份文件校验失败：${relative}`);

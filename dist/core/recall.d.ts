@@ -1,7 +1,7 @@
 import type { MemoryConfig } from '../config.js';
 import type { Hit, IndexEntry, RecallResult, UtcInstant } from '../contracts.js';
 import { type DecayPolicy } from './decay.js';
-export { countSummaryWordHits, matchTags, normalizeToken, parseTimeHint, type TimeHint } from './text-match.js';
+export { countSummaryWordHits, findTagPhraseSpans, matchTags, normalizeToken, parseTimeHint, splitSummaryWords, type TimeHint, type TimeWindowRange, } from './text-match.js';
 export interface RecallQuery {
     readonly tokens: readonly string[];
     /** 原始查询文本（应只含当前用户消息）；用于时间提示独立词/引号判定与多词标签短语。 */

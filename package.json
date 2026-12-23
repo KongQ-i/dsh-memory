@@ -1,6 +1,6 @@
 {
   "name": "dsh-memory",
-  "version": "2.5.0",
+  "version": "2.7.0",
   "private": true,
   "type": "module",
   "description": "DeepSeek Harness 本地优先的长期记忆插件：确定性召回、安全写入、自动沉淀与跨会话记忆。",
@@ -49,6 +49,7 @@
     "cordis.patch.yml",
     "locale/*.json",
     "docs",
+    "vendor/embedding",
     "icon.svg",
     "scripts/verify.mjs",
     "LICENSE",
@@ -99,5 +100,9 @@
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
     "@types/node": "^24.0.0",
     "typescript": "^5.9.0"
+  },
+  "dependencies": {
+    "@huggingface/tokenizers": "0.3.0",
+    "onnxruntime-node": "1.30.0"
   }
 }

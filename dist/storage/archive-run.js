@@ -16,6 +16,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { resolveConfig } from "../config.js";
 import { planHourlyArchive } from "../core/archive.js";
+import { createDecayPolicy } from "../core/decay.js";
 import { hashContent } from "../core/journal.js";
 import { isPendingStale, recoverPending } from "../core/pending.js";
 import { archiveHour } from "../core/time.js";
@@ -31,6 +32,7 @@ import { assertRootWritable } from "./paths.js";
 import { readQuotaUsage, recordQuotaCreated } from "./quota.js";
 import { pruneRetention } from "./retention.js";
 import { applyTransaction, commitTransaction, prepareTransaction, recoverBeforeWrite } from "./transaction.js";
+import { TRASH_STORE, appendTrashEntries, emptyTrashStore, ensureTrashDir, makeTrashEntry, readTrashStore, serializeTrashStore, trashInAuditLine, } from "./trash.js";
 function errorCode(error) {
     return typeof error === 'object' && error !== null && 'code' in error
         ? String(error.code)
@@ -280,6 +282,45 @@ export async function runHourlyArchive(root, options) {
             : serializeIndexTable(finalEntries);
         const reportOld = await readText(root, 'decay-report.md');
         const reportAfter = `${reportOld ?? ''}${archive.reportLine}\n`;
+        // 所有被移除的条目（自然到期/容量回收/冷区回收）先构造完整回收项；
+        // 写入回收站与 INDEX/正文移除在同一个事务里提交（失败回滚、崩溃重放补全）。
+        const removedTransitions = (archive.transitions ?? []).filter(transition => transition.after === null);
+        const trashEntries = [];
+        if (removedTransitions.length > 0) {
+            const decayPolicy = createDecayPolicy(config);
+            for (const transition of removedTransitions) {
+                const before = transition.before;
+                const { strength } = decayPolicy.evaluate(before, options.now);
+                if (!Number.isFinite(strength) || strength < 0 || strength > 1)
+                    throw new RangeError('衰减策略必须返回 [0, 1] 范围的 R');
+                const body = admitted.bodiesById.get(transition.id)
+                    ?? bodies.find(item => item.id === transition.id)
+                    ?? null;
+                const disposition = archive.trashReasons.get(transition.id) ?? { reason: 'natural' };
+                trashEntries.push(makeTrashEntry({
+                    index: before,
+                    body,
+                    trashedAt: options.now,
+                    reason: disposition.reason,
+                    ...(disposition.detail === undefined ? {} : { detail: disposition.detail }),
+                    strength,
+                }));
+            }
+        }
+        let trashBefore = {
+            raw: null, store: emptyTrashStore(),
+        };
+        let trashAfter = null;
+        if (trashEntries.length > 0) {
+            trashBefore = await readTrashStore(root);
+            trashAfter = serializeTrashStore(appendTrashEntries(trashBefore.store, trashEntries));
+            await ensureTrashDir(root);
+        }
+        // 留痕文本：先取 planAdmit 产出的新文本（可能含 update/pending-full），再追加回收站移入审计。
+        const admittedReconcile = admitted.transaction.operations.find(operation => operation.target === 'reconcile.log');
+        const reconcileBase = admittedReconcile === undefined ? reconcileText : admittedReconcile.payload;
+        const trashAudit = trashEntries.map(trashInAuditLine).join('');
+        const reconcileAfter = trashAudit === '' ? reconcileBase : `${reconcileBase ?? ''}${trashAudit}`;
         const operations = [];
         const add = (phase, target, before, after) => {
             if (after === null || after === before)
@@ -292,16 +333,15 @@ export async function runHourlyArchive(root, options) {
         add('index', 'INDEX.md', indexOld, indexAfter);
         for (const file of ['facts.md', 'faded.md'])
             add('body', file, bodyTexts[file] ?? null, finalBodies[file] ?? null);
-        // 顺序稳定：INDEX → 双正文 → pending → decay-report → reconcile 留痕 → 命中消费账本（最后）。
+        // 顺序稳定：INDEX → 双正文 → pending → decay-report → 回收站 → reconcile 留痕 → 命中消费账本（最后）。
         for (const operation of admitted.transaction.operations) {
             if (operation.target !== 'INDEX.md' && operation.phase !== 'body' && operation.target !== 'reconcile.log')
                 operations.push({ ...operation, sequence: operations.length + 1 });
         }
         add('report', 'decay-report.md', reportOld, reportAfter);
-        for (const operation of admitted.transaction.operations) {
-            if (operation.target === 'reconcile.log')
-                operations.push({ ...operation, sequence: operations.length + 1 });
-        }
+        if (trashAfter !== null)
+            add('report', TRASH_STORE, trashBefore.raw, trashAfter);
+        add('report', 'reconcile.log', reconcileText, reconcileAfter);
         // 消费账本随同一事务提交：归档提交与分片搬移之间崩溃时，下一轮据此跳过已计入强化的分片。
         if (consumedShards.length > 0) {
             const ledgerBefore = ledger.raw;
@@ -330,12 +370,15 @@ export async function runHourlyArchive(root, options) {
                 // 留待下一轮按账本补搬移；不把已提交的归档报成失败。
             }
         }
-        const pruned = await pruneRetention(root, config, options.now);
+        // 补跑中间小时不清理保留期：cursor 还落后于水线时，按墙钟/mtime 删未消费分片会
+        // 提前删掉尚未轮到消费的有效命中。追平后的最后一轮（或非补跑调用）才执行。
+        const pruned = options.deferRetention === true ? undefined : await pruneRetention(root, config, options.now);
         return {
             archive, consumedSessions: consumed, written: outcome.written, skipped: outcome.skipped,
             consumedPending, droppedStale, rejectedOverflow,
             consumedShards: consumedShards.map(item => `${item.session}/${item.hourKey}`),
-            quarantinedShards, pruned,
+            quarantinedShards,
+            ...(pruned === undefined ? {} : { pruned }),
         };
     });
 }

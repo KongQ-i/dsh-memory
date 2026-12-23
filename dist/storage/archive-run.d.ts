@@ -12,6 +12,11 @@ export interface ArchiveRunOptions {
     readonly candidates?: readonly Candidate[];
     readonly counts?: Partial<ArchiveCounts>;
     readonly config?: MemoryConfig;
+    /**
+     * true 时本轮只提交归档，不执行保留期清理（补跑中间小时用：避免按墙钟/mtime
+     * 提前删掉尚未轮到消费的有效命中分片）。补跑水线追平后的最后一轮省略或传 false。
+     */
+    readonly deferRetention?: boolean;
 }
 export interface ArchiveOutcome {
     readonly archive: HourlyArchive;
