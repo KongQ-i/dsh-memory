@@ -1,4 +1,4 @@
-# dsh-memory 架构梳理（2.7.0）
+# dsh-memory 架构梳理（2.8.0）
 
 本文以仓库当前源码、测试与发行配置为依据，说明 dsh-memory 的职责边界、运行时装配、数据与一致性模型、召回链路、维护生命周期、可观测性和前端结构，并列出已知取舍与技术债。版本行为以源码为准；历史版本说明见 [README.md](../README.md)。
 
@@ -252,15 +252,16 @@ sequenceDiagram
 
 | 组件／区域 | 职责与状态 |
 | --- | --- |
-| `MemoryPanel` | 顶层数据加载、视图模式切换、画布星图与 Bento 仪表盘互斥显示、配置与收件动作编排；`useCallback` 刷新与 GitHub 更新检查。 |
-| 星图引擎（`createAtlas` 等） | Canvas 星点/星云、拖拽旋转、滚轮缩放、键盘浏览、按需渲染；静态预览只读快照。 |
+| `MemoryPanel` | 顶层数据加载、视图模式切换（`bento` / `nebula` 仍使用原 localStorage 键）、夜穹星图与 Bento 仪表盘互斥显示、配置与收件动作编排；`useCallback` 刷新与 GitHub 更新检查。 |
+| 夜穹星图（`SkyView` → `skyCreateEngine` / `skyCreateRenderer`） | 2.8.0 主星图：WebGL2 背图 + 实例化星点、2D 关系线层；纯数据模型 `skyBuildDataset` / `skyRankRelated` / `skyBuildStarBuffer` 负责确定性五域星位、真实条目分类注入、最多 4200 条、星链排序与 GPU 缓冲；`SkyView` 是 React 薄壳与 HUD/卡片/滑块/工具栏，中英文与 ARIA 独立本地化。模型与引擎全部内联在 `client.js`，无运行时依赖。 |
+| 经典星图回退（`createAtlas`） | 原 Canvas 2D 星图保留；当浏览器无 WebGL2、着色器/背图初始化失败或 `webglcontextlost` 时，`MemoryPanel` 自动切回旧星图节点，双视图入口、主题与设置/待确认弹层保持可用。 |
 | `BentoView` | 卡片式总览：容量环、置顶、近 7 天新增、标签分布、存储位置、记忆强度、日历、记忆索引入口、告警与清理。CSS 容器查询适配窄屏。 |
 | `MemoryCalendar` / `MemoryExplorer` | 日历热力与整库索引；按语义类别或状态分组、时间视图、排序、搜索、长摘要展开；模态焦点陷阱与 Esc 归还。 |
 | `MemoryTelemetry` | 调用追踪仪表盘：KPI、类型／时间筛选、CSS 堆叠柱趋势与 3000/6000 参考线、逐轮展开逐次调用、分页加载、空/错/加载态；活动轮次每 8 秒软刷新，页面重新可见时补刷。 |
 | 记忆详情交互 | 2.7.0 在每次调用卡片的“关联记忆”中把 id 做成原生按钮；点击按需 GET `/entry?id=`，在当前调用下方展开正文、理由、标签、更新时间。支持加载、404 缺失、失败重试、切换编号、折叠联动、Esc／关闭按钮与焦点归还；旧请求 abort，迟到响应不覆盖新选择。 |
 | 设置／待确认／更新 | 设置读取 `.settings.json` 语义并提示重启；待确认项通过 `/inbox` 裁决；更新检查只读 GitHub `releases/latest`，10 分钟本地缓存与“稍后”仅记版本号。 |
 
-五套主题（paper、linear、vercel、raycast、sentry）通过 `.dmxb[data-theme]` 的 CSS 变量提供表面与调用分类色；文案由内置 `DICT.zh` / `DICT.en` 与 `locale/*.json` 保持一致，自检会验证 `t()` 用到的键都有中英文。`prefers-reduced-motion` 下停用过渡与动画；图表、编号按钮、关闭与重试控件都保留键盘和 ARIA 语义。完整正文仅作为 React 文本节点渲染，不把记忆里的 HTML 标签解释为 DOM。
+五套主题（paper、linear、vercel、raycast、sentry）通过 `.dmxb[data-theme]` 的 CSS 变量提供表面与调用分类色；文案由内置 `DICT.zh` / `DICT.en` 与 `locale/*.json` 保持一致，自检会验证 `t()` 用到的键都有中英文。夜穹星图固定采用近黑冷银夜空底色（与仪表盘主题解耦，避免浅色主题冲淡星场），而设置/待确认弹层仍继承根节点 `.dmx[data-theme]` 的宿主主题变量；`SkyView` 用自有 `SKY_TEXT` 字典切换中英文并设置根 `lang`。`prefers-reduced-motion` 下停用 CSS 过渡/动画、星点闪烁与灰雾时间项；夜穹在引擎初始化与卸载时注册/中止 `AbortController`、取消 RAF、断开 ResizeObserver、删除 WebGL 资源并主动释放上下文，避免反复切换视图耗尽上下文或留下全局监听。完整正文仅作为 React 节点渲染，不把记忆里的 HTML 标签解释为 DOM；星图条目只取 `/status` 的精简视图，不新增真实库读取路由。
 
 ## 10. 安全、隐私与信任边界
 
@@ -278,13 +279,13 @@ sequenceDiagram
 | `npm run typecheck:ts` | `tsc -p tsconfig.json` 纯类型检查（严格选项、NodeNext）。 |
 | `npm run build:ts` | 编译到 `dist/`、生成声明并修正声明导入扩展名。 |
 | `npm run verify` | 发行自检：每个 JS 有声明、声明导入存在、导出对齐、非可选模块可导入、`client.js` 与 `lib/client.js` 一致、locale 覆盖、exports 目标存在、版本对应 tarball 存在。 |
-| `npm test` | Node 内置测试 runner，当前 65 个文件、559 条测试。 |
+| `npm test` | Node 内置测试 runner，当前 66 个文件、568 条测试。 |
 | `npm run check` | verify + 全量测试。 |
 | `npm pack` | 生成 `dsh-memory-<version>.tgz`；npm 包包含 `dist/`、浏览器端拷贝、locale、docs、verify 脚本、测试、LICENSE 与 `vendor/embedding` 离线运行时；不包含模型权重。 |
 
 开发仓库保留 TypeScript 源码、测试与可读浏览器脚本；安装器安装的是 npm tarball。发布前需保证 `package.json`、内置 `PLUGIN_VERSION`、语言包、README、dist、浏览器两份拷贝与 tarball 同步；`.gitignore` 排除 `node_modules/`、`history/`、tgz、日志、补丁与临时预览。
 
-测试覆盖核心算法、格式与状态机、并发锁与恢复、事务回滚、备份／回收站、自动提取、导入、性能、召回校准、可观测性与面板；部分浏览器纯函数直接从 `client.js` 提取到 VM 测试。2.7.0 另以真实 Chromium 对 390/560/820/993 宽度、中英文、五主题对比度、加载／缺失／失败重试和焦点归还做验收。
+测试覆盖核心算法、格式与状态机、并发锁与恢复、事务回滚、备份／回收站、自动提取、导入、性能、召回校准、可观测性与面板；部分浏览器纯函数直接从 `client.js` 提取到 VM 测试。2.7.0 另以真实 Chromium 对 390/560/820/993 宽度、中英文、五主题对比度、加载／缺失／失败重试和焦点归还做验收。2.8.0 的 `feat-2.8-night-sky-model.test.mjs` 直接从 `client.js` 的 `<sky-model>` 区块抽取纯函数，覆盖任意类别偏斜、空/重复/非法条目、4200 上限、坐标唯一与有限、刷新前缀稳定、星链仅选可见项、GPU 缓冲与条目索引一致，以及生产区块不含样例/真实快照；真实 Chromium 夹具进一步验证减星后点击拾取、相机/键盘/触控、弹层焦点与降级。2.8.0 安装包还安装到桌面 profile 并空闲重启，运行日志确认 `plugin.start version=2.8.0`、无启动后 error；真实 DSH 窗口在 363 条真实记忆上完成星场渲染、键盘 `]` 选星与真实记忆卡/星链展示。
 
 ## 12. 架构取舍、残余风险与技术债
 
@@ -305,10 +306,11 @@ sequenceDiagram
 - **内容隐私边界非形式化**：敏感模式与脱敏针对常见凭据形态，不能保证识别所有秘密；完整记忆正文会在模型按需 tool read 时进入该轮上下文，这是有目的深读的固有属性。
 - **Windows 原子持久性**：原子 rename 防止半写可见，但目录 fsync 与断电场景未做完整形式化保证；真实坏盘／掉电恢复仍有残余风险。
 - **自动提取质量依赖宿主模型**：模型误判、重复提取或不可用都影响体验；水位和配额限制影响范围，但无法证明抽取语义完全正确。
+- **WebGL2 星图的资源与兼容边界**：夜穹需要 WebGL2；缺失或上下文丢失会回退经典星图但视觉不同。背图为内嵌约 0.5 MB data URL，首次使用需要解码并上传 GPU；4200 颗星的实际帧率取决于显卡、面板尺寸与省电策略，软件渲染/无头环境会明显偏慢。模型坐标布局为展示层确定性映射，不代表记忆的真实时间/语义距离；超过 4200 条只展示强度最高的 4200 条。
 
 ### 12.3 技术债与演进方向
 
-1. **可维护性**：`client.js` 与 `lib/client.js` 人工保持逐字节一致且单文件数千行；可考虑在保留无构建运行产物的前提下，以脚本从模块化源码生成两份产物和 CSS，降低手工同步风险。
+1. **可维护性**：`client.js` 与 `lib/client.js` 保持逐字节一致且夜穹区块内联后单文件约 1.25 MB（含背图 base64）；改动需同步或通过脚本生成两份拷贝。后续可考虑在保留无构建运行产物的前提下，把内联源拆成模块化源文件并用脚本生成产物，降低同步风险。
 2. **类型与契约边界**：浏览器端是原生 JS，仅靠 verify 的语法、locale 与 VM 提取测试；可逐步为面板纯函数和响应投影增加类型检查或 JSDoc 校验。
 3. **可观测性口径**：Token 是估算值，面板标签应持续注明“估算”；可增加真实模型用量对账选项，但需避免上传隐私数据。
 4. **存储可伸缩性**：1800 条设计与全文件事务适合个人长期记忆；更大规模需分片索引／增量事务，当前不推荐无限提高容量档位。
