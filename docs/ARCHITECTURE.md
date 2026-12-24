@@ -1,4 +1,4 @@
-# dsh-memory 架构梳理（2.8.0）
+# dsh-memory 架构梳理（2.8.1）
 
 本文以仓库当前源码、测试与发行配置为依据，说明 dsh-memory 的职责边界、运行时装配、数据与一致性模型、召回链路、维护生命周期、可观测性和前端结构，并列出已知取舍与技术债。版本行为以源码为准；历史版本说明见 [README.md](../README.md)。
 
@@ -253,7 +253,7 @@ sequenceDiagram
 | 组件／区域 | 职责与状态 |
 | --- | --- |
 | `MemoryPanel` | 顶层数据加载、视图模式切换（`bento` / `nebula` 仍使用原 localStorage 键）、夜穹星图与 Bento 仪表盘互斥显示、配置与收件动作编排；`useCallback` 刷新与 GitHub 更新检查。 |
-| 夜穹星图（`SkyView` → `skyCreateEngine` / `skyCreateRenderer`） | 2.8.0 主星图：WebGL2 背图 + 实例化星点、2D 关系线层；纯数据模型 `skyBuildDataset` / `skyRankRelated` / `skyBuildStarBuffer` 负责确定性五域星位、真实条目分类注入、最多 4200 条、星链排序与 GPU 缓冲；`SkyView` 是 React 薄壳与 HUD/卡片/滑块/工具栏，中英文与 ARIA 独立本地化。模型与引擎全部内联在 `client.js`，无运行时依赖。 |
+| 夜穹星图（`SkyView` → `skyCreateEngine` / `skyCreateRenderer`） | 主星图：WebGL2 背图 + 实例化星点、2D 关系线层；纯数据模型 `skyBuildDataset` / `skyRankRelated` / `skyBuildStarBuffer` 负责确定性五域星位、真实条目分类注入、最多 4200 条、星链排序与 GPU 缓冲；`SkyView` 是 React 薄壳与记忆卡、右上工具栏（复位/刷新/设置/仪表盘），中英文与 ARIA 独立本地化。2.8.1 移除了左上 HUD、底部仪器坞（减星滑块/星座线开关/复位）与操作提示，工具栏改为 Atomic · Copy Button（`copy-morph.html`，MIT）改写的胶囊按钮。模型与引擎全部内联在 `client.js`，无运行时依赖。 |
 | 经典星图回退（`createAtlas`） | 原 Canvas 2D 星图保留；当浏览器无 WebGL2、着色器/背图初始化失败或 `webglcontextlost` 时，`MemoryPanel` 自动切回旧星图节点，双视图入口、主题与设置/待确认弹层保持可用。 |
 | `BentoView` | 卡片式总览：容量环、置顶、近 7 天新增、标签分布、存储位置、记忆强度、日历、记忆索引入口、告警与清理。CSS 容器查询适配窄屏。 |
 | `MemoryCalendar` / `MemoryExplorer` | 日历热力与整库索引；按语义类别或状态分组、时间视图、排序、搜索、长摘要展开；模态焦点陷阱与 Esc 归还。 |
@@ -279,13 +279,13 @@ sequenceDiagram
 | `npm run typecheck:ts` | `tsc -p tsconfig.json` 纯类型检查（严格选项、NodeNext）。 |
 | `npm run build:ts` | 编译到 `dist/`、生成声明并修正声明导入扩展名。 |
 | `npm run verify` | 发行自检：每个 JS 有声明、声明导入存在、导出对齐、非可选模块可导入、`client.js` 与 `lib/client.js` 一致、locale 覆盖、exports 目标存在、版本对应 tarball 存在。 |
-| `npm test` | Node 内置测试 runner，当前 66 个文件、568 条测试。 |
+| `npm test` | Node 内置测试 runner，当前 67 个文件、572 条测试。 |
 | `npm run check` | verify + 全量测试。 |
 | `npm pack` | 生成 `dsh-memory-<version>.tgz`；npm 包包含 `dist/`、浏览器端拷贝、locale、docs、verify 脚本、测试、LICENSE 与 `vendor/embedding` 离线运行时；不包含模型权重。 |
 
 开发仓库保留 TypeScript 源码、测试与可读浏览器脚本；安装器安装的是 npm tarball。发布前需保证 `package.json`、内置 `PLUGIN_VERSION`、语言包、README、dist、浏览器两份拷贝与 tarball 同步；`.gitignore` 排除 `node_modules/`、`history/`、tgz、日志、补丁与临时预览。
 
-测试覆盖核心算法、格式与状态机、并发锁与恢复、事务回滚、备份／回收站、自动提取、导入、性能、召回校准、可观测性与面板；部分浏览器纯函数直接从 `client.js` 提取到 VM 测试。2.7.0 另以真实 Chromium 对 390/560/820/993 宽度、中英文、五主题对比度、加载／缺失／失败重试和焦点归还做验收。2.8.0 的 `feat-2.8-night-sky-model.test.mjs` 直接从 `client.js` 的 `<sky-model>` 区块抽取纯函数，覆盖任意类别偏斜、空/重复/非法条目、4200 上限、坐标唯一与有限、刷新前缀稳定、星链仅选可见项、GPU 缓冲与条目索引一致，以及生产区块不含样例/真实快照；真实 Chromium 夹具进一步验证减星后点击拾取、相机/键盘/触控、弹层焦点与降级。2.8.0 安装包还安装到桌面 profile 并空闲重启，运行日志确认 `plugin.start version=2.8.0`、无启动后 error；真实 DSH 窗口在 363 条真实记忆上完成星场渲染、键盘 `]` 选星与真实记忆卡/星链展示。
+测试覆盖核心算法、格式与状态机、并发锁与恢复、事务回滚、备份／回收站、自动提取、导入、性能、召回校准、可观测性与面板；部分浏览器纯函数直接从 `client.js` 提取到 VM 测试。2.7.0 另以真实 Chromium 对 390/560/820/993 宽度、中英文、五主题对比度、加载／缺失／失败重试和焦点归还做验收。2.8.0 的 `feat-2.8-night-sky-model.test.mjs` 直接从 `client.js` 的 `<sky-model>` 区块抽取纯函数，覆盖任意类别偏斜、空/重复/非法条目、4200 上限、坐标唯一与有限、刷新前缀稳定、星链仅选可见项、GPU 缓冲与条目索引一致，以及生产区块不含样例/真实快照；真实 Chromium 夹具进一步验证减星后点击拾取、相机/键盘/触控、弹层焦点与降级。2.8.0 安装包还安装到桌面 profile 并空闲重启，运行日志确认 `plugin.start version=2.8.0`、无启动后 error；真实 DSH 窗口在 363 条真实记忆上完成星场渲染、键盘 `]` 选星与真实记忆卡/星链展示。2.8.1 的 `feat-2.8.1-night-sky-chrome.test.mjs` 静态校验新工具栏顺序、被删 HUD/仪器坞/提示不进入 `SkyView` 渲染树、Atomic 胶囊按钮的按压/窄屏/减弱动态规则及两份客户端一致；真实 Chromium 对桌面与窄屏验证圆角、44px 触控尺寸、复位回正、键盘选星和设置/待确认入口，安装后以运行日志确认 `plugin.start version=2.8.1`。
 
 ## 12. 架构取舍、残余风险与技术债
 
