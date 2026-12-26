@@ -1,4 +1,4 @@
-# dsh-memory 架构梳理（2.9.0）
+# dsh-memory 架构梳理（2.9.1）
 
 本文以仓库当前源码、测试与发行配置为依据，说明 dsh-memory 的职责边界、运行时装配、数据与一致性模型、召回链路、维护生命周期、可观测性和前端结构，并列出已知取舍与技术债。版本行为以源码为准；历史版本说明见 [README.md](../README.md)。
 
@@ -279,13 +279,13 @@ sequenceDiagram
 | `npm run typecheck:ts` | `tsc -p tsconfig.json` 纯类型检查（严格选项、NodeNext）。 |
 | `npm run build:ts` | 编译到 `dist/`、生成声明并修正声明导入扩展名。 |
 | `npm run verify` | 发行自检：每个 JS 有声明、声明导入存在、导出对齐、非可选模块可导入、`client.js` 与 `lib/client.js` 一致、locale 覆盖、exports 目标存在、版本对应 tarball 存在。 |
-| `npm test` | Node 内置测试 runner，当前 70 个文件、583 条测试。 |
+| `npm test` | Node 内置测试 runner，当前 71 个文件、586 条测试。 |
 | `npm run check` | verify + 全量测试。 |
 | `npm pack` | 生成 `dsh-memory-<version>.tgz`；npm 包包含 `dist/`、浏览器端拷贝、locale、docs、verify 脚本、测试、LICENSE 与 `vendor/embedding` 离线运行时；不包含模型权重。 |
 
 开发仓库保留 TypeScript 源码、测试与可读浏览器脚本；发行仍生成 npm 格式 tarball，但本机 DSH 的正常安装与更新走插件索引中的 Git 固定提交，由 DSH 原生插件页管理。发布前需保证 `package.json`、语言包、README、dist、浏览器两份拷贝与 tarball 同步；`.gitignore` 排除 `node_modules/`、`history/`、tgz、日志、补丁与临时预览。
 
-测试覆盖核心算法、格式与状态机、并发锁与恢复、事务回滚、备份／回收站、自动提取、导入、性能、召回校准、可观测性与面板；部分浏览器纯函数直接从 `client.js` 提取到 VM 测试。2.7.0 另以真实 Chromium 对 390/560/820/993 宽度、中英文、五主题对比度、加载／缺失／失败重试和焦点归还做验收。2.8.0 的 `feat-2.8-night-sky-model.test.mjs` 直接从 `client.js` 的 `<sky-model>` 区块抽取纯函数，覆盖任意类别偏斜、空/重复/非法条目、4200 上限、坐标唯一与有限、刷新前缀稳定、星链仅选可见项、GPU 缓冲与条目索引一致，以及生产区块不含样例/真实快照；真实 Chromium 夹具进一步验证减星后点击拾取、相机/键盘/触控、弹层焦点与降级。2.8.0 安装包还安装到桌面 profile 并空闲重启，运行日志确认 `plugin.start version=2.8.0`、无启动后 error；真实 DSH 窗口在 363 条真实记忆上完成星场渲染、键盘 `]` 选星与真实记忆卡/星链展示。2.8.1 的 `feat-2.8.1-night-sky-chrome.test.mjs` 静态校验新工具栏顺序、被删 HUD/仪器坞/提示不进入 `SkyView` 渲染树、Atomic 胶囊按钮的按压/窄屏/减弱动态规则及两份客户端一致；真实 Chromium 对桌面与窄屏验证圆角、44px 触控尺寸、复位回正、键盘选星和设置/待确认入口，安装后以运行日志确认 `plugin.start version=2.8.1`。2.9.0 将仪表盘升级为 Observatory 外观，主滚动区改为块流、索引条目启用视口懒排版与摘要延迟测高；`feat-local-ui-observatory.test.mjs`、`feat-memory-panel-perf.test.mjs`、`feat-trace-list-fold.test.mjs` 与 `feat-native-plugin-update.test.mjs` 分别锁定主题/组件、重排与懒测高/跳组、最近对话折叠、移除面板内 GitHub 更新出口；全量 70 个文件、583/583 通过。
+测试覆盖核心算法、格式与状态机、并发锁与恢复、事务回滚、备份／回收站、自动提取、导入、性能、召回校准、可观测性与面板；部分浏览器纯函数直接从 `client.js` 提取到 VM 测试。2.7.0 另以真实 Chromium 对 390/560/820/993 宽度、中英文、五主题对比度、加载／缺失／失败重试和焦点归还做验收。2.8.0 的 `feat-2.8-night-sky-model.test.mjs` 直接从 `client.js` 的 `<sky-model>` 区块抽取纯函数，覆盖任意类别偏斜、空/重复/非法条目、4200 上限、坐标唯一与有限、刷新前缀稳定、星链仅选可见项、GPU 缓冲与条目索引一致，以及生产区块不含样例/真实快照；真实 Chromium 夹具进一步验证减星后点击拾取、相机/键盘/触控、弹层焦点与降级。2.8.0 安装包还安装到桌面 profile 并空闲重启，运行日志确认 `plugin.start version=2.8.0`、无启动后 error；真实 DSH 窗口在 363 条真实记忆上完成星场渲染、键盘 `]` 选星与真实记忆卡/星链展示。2.8.1 的 `feat-2.8.1-night-sky-chrome.test.mjs` 静态校验新工具栏顺序、被删 HUD/仪器坞/提示不进入 `SkyView` 渲染树、Atomic 胶囊按钮的按压/窄屏/减弱动态规则及两份客户端一致；真实 Chromium 对桌面与窄屏验证圆角、44px 触控尺寸、复位回正、键盘选星和设置/待确认入口，安装后以运行日志确认 `plugin.start version=2.8.1`。2.9.0 将仪表盘升级为 Observatory 外观，主滚动区改为块流、索引条目启用视口懒排版与摘要延迟测高；`feat-local-ui-observatory.test.mjs`、`feat-memory-panel-perf.test.mjs`、`feat-trace-list-fold.test.mjs` 与 `feat-native-plugin-update.test.mjs` 分别锁定主题/组件、重排与懒测高/跳组、最近对话折叠、移除面板内 GitHub 更新出口；全量 70 个文件、583/583 通过。2.9.1 在实际 DSH 插件页更新中确认：Windows 上已加载的 `onnxruntime-node` 原生文件会阻塞 `pnpm remove`；`fix-2.9.1-hot-update-runtime.test.mjs` 锁定运行时复制到 `~/.dsh/memory-runtime/embedding-v1` 后再从包外加载，全量 71 个文件、586/586 通过。
 
 ## 12. 架构取舍、残余风险与技术债
 

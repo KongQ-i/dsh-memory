@@ -61,12 +61,15 @@ e5-base 虽然快且跨语言好，但负例最高 0.8422 已高过正例最低 
 | 环境变量 `DSH_MEMORY_MODEL_ROOT` | 模型根目录；默认 `D:/ai/DSH/data/models/dsh-memory`（D 盘不存在时回退 `<pluginRoot>/models/`） |
 | 环境变量 `DSH_MEMORY_EMBEDDING_DISABLED=1` | 直接禁用（`DISABLED`），不加载任何运行时/模型 |
 | `DSH_MEMORY_EMBEDDING_CACHE` | 向量缓存文件路径；`off`/`none`/`memory` 表示仅内存缓存 |
+| `DSH_MEMORY_RUNTIME_CACHE` | 外部运行时缓存目录；默认 `~/.dsh/memory-runtime/embedding-v1`（2.9.1） |
 
 未显式给 `profile` 的自定义目录按目录名识别（含 `bge-m3`/`e5`/`base-zh`/`small-zh`，否则默认 bge-m3 档案）。`threads` 默认 `min(8, 可用核数)`，`batchSize` 默认 8（m3）/16（base、e5）/32（small），`maxTokens` 512，单次 `embed` 文本数上限 2048，加载前要求可用内存 ≥ 512MB（m3；不足抛 `RESOURCE`）。
 
 ## 3. 运行时依赖与离线分发
 
-`package.json` 新增（pnpm 精确版本，`pnpm-lock.yaml` 已更新）：
+> **2.9.1 当前实现**：运行时只随包分发在 `vendor/embedding/node_modules`，`package.json` 已不再声明 `onnxruntime-node` / `@huggingface/tokenizers` 依赖，因此也不会在 DSH 更新时触发原生构建脚本审批。首次加载把三个包复制到 `~/.dsh/memory-runtime/embedding-v1/node_modules`，再从包外缓存加载，避免 Windows 上 `pnpm remove` 被已加载的 DLL 阻塞。下面是 2.6.0 引入依赖时的历史记录。
+
+2.6.0 曾加入（pnpm 精确版本）：
 
 ```json
 "dependencies": {

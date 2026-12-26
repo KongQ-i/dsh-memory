@@ -17,9 +17,9 @@
  * 模型约定放在 `D:/ai/DSH/data/models/dsh-memory/<profile>/`，可用 `DSH_MEMORY_MODEL_ROOT`、
  * `DSH_MEMORY_EMBEDDING_MODEL_DIR`、`DSH_MEMORY_EMBEDDING_PROFILE` 覆盖。
  */
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { availableParallelism, freemem } from 'node:os';
+import { availableParallelism, freemem, homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
@@ -161,6 +161,17 @@ export function defaultVendorRuntimeDir(): string {
   return join(PLUGIN_ROOT, 'vendor', 'embedding', 'node_modules');
 }
 
+/**
+ * 热更新安全的外部运行时缓存。原生 ONNX 模块加载后 Windows 不允许覆盖/删除对应的 .node/.dll；
+ * 把它复制到插件包之外再加载，DSH 的更新就能在不重启进程的情况下删除旧插件与旧依赖。
+ * 缓存只保存官方运行时文件，不含任何记忆内容。
+ */
+export function defaultRuntimeCacheDir(): string {
+  const override = process.env.DSH_MEMORY_RUNTIME_CACHE?.trim();
+  if (override !== undefined && override !== '') return resolve(override);
+  return join(homedir(), '.dsh', 'memory-runtime', 'embedding-v1');
+}
+
 function detectProfileForKey(dir: string): EmbeddingModelProfile {
   const name = basename(dir).toLowerCase();
   const prof = EMBEDDING_MODEL_PROFILES;
@@ -279,6 +290,8 @@ export interface LocalEmbeddingEncoderOptions {
   readonly logger?: EmbeddingLogger;
   /** 离线运行时回退目录（默认 `<pluginRoot>/vendor/embedding/node_modules`）。 */
   readonly vendorDir?: string;
+  /** 可写的外部运行时缓存目录（默认 `~/.dsh/memory-runtime/embedding-v1`，可用 DSH_MEMORY_RUNTIME_CACHE 覆盖）。 */
+  readonly runtimeCacheDir?: string;
   /** 为 true 时跳过常规依赖解析，强制只从 vendorDir 加载运行时（离线/自检/部署固定版本用）。 */
   readonly vendorOnly?: boolean;
   /** 失败后的重试冷却（毫秒），默认 30000；MODEL_MISSING/RUNTIME_MISSING/DISABLED 不自动重试。 */
@@ -324,7 +337,7 @@ type TokenizerCtorLike = new (tokenizer: unknown, config: unknown) => TokenizerL
 interface RuntimeBundle {
   readonly ort: OrtModuleLike;
   readonly Tokenizer: TokenizerCtorLike;
-  readonly source: 'module' | 'vendor';
+  readonly source: 'cache' | 'module' | 'vendor';
 }
 
 const MIN_TOKENS = 8;
@@ -383,6 +396,7 @@ export class LocalEmbeddingEncoder implements EmbeddingEncoder {
   private readonly disabled: boolean;
   private readonly logger: EmbeddingLogger | undefined;
   private readonly vendorDir: string;
+  private readonly runtimeCacheDir: string;
   private readonly vendorOnly: boolean;
   private readonly retryCooldownMs: number;
 
@@ -418,6 +432,7 @@ export class LocalEmbeddingEncoder implements EmbeddingEncoder {
     this.minFreeMemoryMB = Math.max(0, Math.floor(options.minFreeMemoryMB ?? this.profile.minFreeMemoryMB));
     this.logger = options.logger;
     this.vendorDir = options.vendorDir ?? defaultVendorRuntimeDir();
+    this.runtimeCacheDir = options.runtimeCacheDir ?? defaultRuntimeCacheDir();
     this.vendorOnly = options.vendorOnly === true;
     this.retryCooldownMs = Math.max(0, Math.floor(options.retryCooldownMs ?? 30000));
     if (this.disabled) {
@@ -461,8 +476,56 @@ export class LocalEmbeddingEncoder implements EmbeddingEncoder {
     }
   }
 
+  /**
+   * 把随包运行时复制到 node_modules 之外并返回可直接 require 的目录。
+   * 原子 staging + 就绪标记保证中途失败不会留下半套运行时；任何失败返回 null，调用方继续走原有回退路径。
+   */
+  materializeRuntimeCache(): string | null {
+    if (this.vendorOnly || !existsSync(this.vendorDir)) return null;
+    const cacheDir = this.runtimeCacheDir;
+    const marker = join(cacheDir, '.ready-v1');
+    try {
+      if (existsSync(marker)) return cacheDir;
+      const parent = dirname(cacheDir);
+      mkdirSync(parent, { recursive: true });
+      const staging = join(parent, `.staging-${process.pid}-${Date.now()}`);
+      mkdirSync(staging, { recursive: true });
+      try {
+        for (const relative of ['onnxruntime-node', 'onnxruntime-common', join('@huggingface', 'tokenizers')]) {
+          const destination = join(staging, 'node_modules', relative);
+          mkdirSync(dirname(destination), { recursive: true });
+          cpSync(join(this.vendorDir, relative), destination, { recursive: true });
+        }
+        writeFileSync(join(staging, '.ready-v1'), 'runtime-cache-v1\n', 'utf8');
+        try {
+          renameSync(staging, cacheDir);
+        } catch (renameError) {
+          // 另一个 DSH 进程可能刚完成同一份缓存的原子落位。
+          if (!existsSync(marker)) throw renameError;
+        }
+      } finally {
+        if (existsSync(staging)) rmSync(staging, { recursive: true, force: true });
+      }
+      return existsSync(marker) ? cacheDir : null;
+    } catch {
+      return null;
+    }
+  }
+
   private loadRuntime(): RuntimeBundle {
     const req = createRequire(import.meta.url);
+    // 首选插件包之外的运行时副本：不锁住 node_modules，DSH 原生更新才能停用旧版、替换依赖。
+    const cacheDir = this.materializeRuntimeCache();
+    if (cacheDir !== null) {
+      try {
+        const cachedOrt = req(join(cacheDir, 'node_modules', 'onnxruntime-node')) as Partial<OrtModuleLike> | undefined;
+        const cachedTokenizers = req(join(cacheDir, 'node_modules', '@huggingface', 'tokenizers')) as { Tokenizer?: unknown } | undefined;
+        if (cachedOrt && typeof cachedOrt.InferenceSession?.create === 'function' && typeof cachedOrt.Tensor === 'function' && typeof cachedTokenizers?.Tokenizer === 'function')
+          return { ort: cachedOrt as OrtModuleLike, Tokenizer: cachedTokenizers.Tokenizer as TokenizerCtorLike, source: 'cache' };
+      } catch {
+        // 缓存损坏或跨平台不兼容时回退到依赖/随包运行时，不阻断确定性降级路径。
+      }
+    }
     let ort: unknown;
     let ortSource: RuntimeBundle['source'] = 'module';
     let ortError = '';

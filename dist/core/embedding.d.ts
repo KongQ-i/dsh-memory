@@ -42,6 +42,12 @@ export declare function resolveDefaultModelRoot(): string;
 export declare const PLUGIN_ROOT: string;
 /** 可选离线运行时回退目录（含 onnxruntime-node / onnxruntime-common / @huggingface/tokenizers）。 */
 export declare function defaultVendorRuntimeDir(): string;
+/**
+ * 热更新安全的外部运行时缓存。原生 ONNX 模块加载后 Windows 不允许覆盖/删除对应的 .node/.dll；
+ * 把它复制到插件包之外再加载，DSH 的更新就能在不重启进程的情况下删除旧插件与旧依赖。
+ * 缓存只保存官方运行时文件，不含任何记忆内容。
+ */
+export declare function defaultRuntimeCacheDir(): string;
 export declare function resolveProfile(profile: string | EmbeddingModelProfile | undefined, modelDir: string | undefined): EmbeddingModelProfile;
 export type EmbeddingState = 'unconfigured' | 'idle' | 'loading' | 'ready' | 'degraded';
 export interface EmbeddingStatus {
@@ -114,6 +120,8 @@ export interface LocalEmbeddingEncoderOptions {
     readonly logger?: EmbeddingLogger;
     /** 离线运行时回退目录（默认 `<pluginRoot>/vendor/embedding/node_modules`）。 */
     readonly vendorDir?: string;
+    /** 可写的外部运行时缓存目录（默认 `~/.dsh/memory-runtime/embedding-v1`，可用 DSH_MEMORY_RUNTIME_CACHE 覆盖）。 */
+    readonly runtimeCacheDir?: string;
     /** 为 true 时跳过常规依赖解析，强制只从 vendorDir 加载运行时（离线/自检/部署固定版本用）。 */
     readonly vendorOnly?: boolean;
     /** 失败后的重试冷却（毫秒），默认 30000；MODEL_MISSING/RUNTIME_MISSING/DISABLED 不自动重试。 */
@@ -133,6 +141,7 @@ export declare class LocalEmbeddingEncoder implements EmbeddingEncoder {
     private readonly disabled;
     private readonly logger;
     private readonly vendorDir;
+    private readonly runtimeCacheDir;
     private readonly vendorOnly;
     private readonly retryCooldownMs;
     private state;
@@ -152,6 +161,11 @@ export declare class LocalEmbeddingEncoder implements EmbeddingEncoder {
     private modelPresent;
     status(): EmbeddingStatus;
     private log;
+    /**
+     * 把随包运行时复制到 node_modules 之外并返回可直接 require 的目录。
+     * 原子 staging + 就绪标记保证中途失败不会留下半套运行时；任何失败返回 null，调用方继续走原有回退路径。
+     */
+    materializeRuntimeCache(): string | null;
     private loadRuntime;
     private doLoad;
     private ensureLoaded;
