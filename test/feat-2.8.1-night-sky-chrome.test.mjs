@@ -19,7 +19,7 @@ const viewStart = section.indexOf('function SkyView');
 assert.ok(viewStart > 0, '夜穹区块中应存在 SkyView');
 const view = section.slice(viewStart);
 const actionsStart = view.indexOf('const actions = [];');
-const actionsEnd = view.indexOf('const updateTarget', actionsStart);
+const actionsEnd = view.indexOf("const dateLabel = card && card.createdAt", actionsStart);
 const actions = view.slice(actionsStart, actionsEnd);
 assert.ok(actionsStart > 0 && actionsEnd > actionsStart, '应能定位 SkyView 的工具栏定义');
 const cssStart = section.indexOf('const SKY_ACTION_CSS = String.raw`');

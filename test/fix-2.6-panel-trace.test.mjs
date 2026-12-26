@@ -75,9 +75,10 @@ test('前端产物：语法可解析，根目录与 lib/client.js 逐字节一�
   assert.match(rootSource, /h\(MemoryTelemetry, \{ key: 'trace', refreshKey: telemetryTick \}\)/);
   assert.match(rootSource, /const \[telemetryTick, setTelemetryTick\] = useState\(0\);/);
   assert.match(rootSource, /onClick: \(\) => \{ setTelemetryTick\(v => v \+ 1\); if \(props\.onRefresh\) props\.onRefresh\(\); \}/);
-  // 既有更新提示/刷新契约保持不变
-  assert.match(rootSource, /const refreshPanel = useCallback\(\(\) => \{ load\(\); checkUpdate\(true\); \}, \[load, checkUpdate\]\);/);
-  assert.match(rootSource, /onRefresh: refreshPanel,\s*updateInfo,\s*dismissedUpdate,/);
+  // 2.9.0 起更新交给 DSH 原生插件页；刷新只重读面板数据，不再检查 GitHub Release。
+  assert.match(rootSource, /const refreshPanel = useCallback\(\(\) => \{ load\(\); \}, \[load\]\);/);
+  assert.match(rootSource, /onRefresh: refreshPanel,/);
+  assert.doesNotMatch(rootSource, /updateInfo|dismissedUpdate|UPDATE_API_URL/);
   assert.ok(rootSource.indexOf("h(MemoryTelemetry, { key: 'trace'") < rootSource.indexOf("h('div', { key: 'foot', className: 'dmxb-foot' }") , '调用追踪位于页脚之前');
   assert.match(previewSource, /u\.includes\('\/telemetry'\)/);
 });
