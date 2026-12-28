@@ -5635,7 +5635,7 @@ window.__ModuleLoader__.load({
 
     function MemoryTelemetry(props) {
       const refreshKey = props && typeof props.refreshKey === 'number' ? props.refreshKey : 0;
-      const [range, setRange] = useState('30d');
+      const [range, setRange] = useState('today');
       const [kind, setKind] = useState('all');
       const [status, setStatus] = useState('loading');
       const [payload, setPayload] = useState(null);
@@ -5670,7 +5670,7 @@ window.__ModuleLoader__.load({
       const listBodyId = uid + '-list';
       const commitPayload = next => { payloadRef.current = next; setPayload(next); };
 
-      /* 首屏 / 时间范围 / 手动刷新 / 后台更新共用一条 GET；同范围已有数据时走软刷新，不闪掉列表与展开状态。 */
+      /* 首屏 / 时间范围 / 手动刷新 / 后台更新共用一条 GET；已有数据时保留整块画面，等新响应到达再替换，避免切范围闪屏。 */
       useEffect(() => {
         if (abortRef.current) abortRef.current.abort();
         const controller = typeof AbortController === 'function' ? new AbortController() : null;
@@ -5681,8 +5681,10 @@ window.__ModuleLoader__.load({
         const soft = !!(prev && prev.range === range);
         let cancelled = false;
         if (!soft) {
-          commitPayload(null);
-          setStatus('loading');
+          if (!prev) {
+            commitPayload(null);
+            setStatus('loading');
+          }
           setExpanded({});
           setPinnedId('');
           setHoverId('');
@@ -5770,7 +5772,7 @@ window.__ModuleLoader__.load({
 
       const loadMore = () => {
         const prev = payloadRef.current;
-        if (!prev || moreBusyRef.current || loadingMore || !prev.hasMore || !prev.nextCursor) return;
+        if (!prev || prev.range !== rangeRef.current || moreBusyRef.current || loadingMore || !prev.hasMore || !prev.nextCursor) return;
         const targetRange = prev.range;
         const days = prev.days;
         const before = prev.nextCursor;
@@ -5971,7 +5973,7 @@ window.__ModuleLoader__.load({
         if (!payload || visible.length === 0) return;
         const node = chartScrollRef.current;
         if (node) node.scrollLeft = node.scrollWidth;
-      }, [range, kind, payload === null, visible.length > 0]);
+      }, [range, kind, payload ? payload.range : null, visible.length > 0]);
 
       const head = h('div', { key: 'head', className: 'dmxb-tr-head' }, [
         h('h3', { key: 'title', id: titleIdFinal, className: 'dmxb-tr-title' }, t('trTitle')),
@@ -6037,7 +6039,7 @@ window.__ModuleLoader__.load({
           ])));
         let content;
         if (visible.length === 0) {
-          const noneEver = allTurns.length === 0;
+          const noneEver = counts.all === 0;
           content = h('div', { key: 'content', className: 'dmxb-tr-state dmxb-tr-empty' }, [
             h('strong', { key: 't', className: 'dmxb-tr-state-t' }, noneEver ? t('trEmptyTitle') : t('trFilterEmptyTitle')),
             h('span', { key: 'b', className: 'dmxb-tr-state-b' }, noneEver ? t('trEmptyBody') : t('trFilterEmptyBody'))
