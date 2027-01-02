@@ -37,12 +37,11 @@ test('两份前端产物逐字节一致，精简样式挂在总览与夜穹节�
   assert.match(css, /@container \(max-width: 640px\) \{[\s\S]*?grid-column: span 12;/);
 });
 
-test('总览仍保留全部功能入口，只移除磁吸底纹与旧封面色块', () => {
+test('总览仍保留全部功能入口，只移除旧封面色块', () => {
   const start = rootSource.indexOf('function BentoView(props) {');
   const end = rootSource.indexOf('/* <sky-section:start>', start);
   const view = rootSource.slice(start, end);
   assert.ok(start > 0 && end > start);
-  assert.doesNotMatch(view, /h\(MagnetField/, '总览不再渲染磁吸点阵');
   for (const marker of [
     "h('div', { key: 'stats', className: 'dmxb-stats'",
     "stat('total', t('bentoAll'), String(rows)",
@@ -72,6 +71,27 @@ test('总览仍保留全部功能入口，只移除磁吸底纹与旧封面色�
   for (const marker of ['role: \'combobox\'', 'setDrill(\'total\')', "setBrowseMode('group')", 'onResolveInbox', 'onOpenSettings', 'onSwitch']) {
     assert.ok(view.includes(marker), marker);
   }
+});
+
+test('2.10.1 恢复磁吸点阵背景：BentoView 两处挂载 MagnetField 且精简层不隐藏点阵', () => {
+  const start = rootSource.indexOf('function BentoView(props) {');
+  const end = rootSource.indexOf('/* <sky-section:start>', start);
+  const view = rootSource.slice(start, end);
+  assert.ok(start > 0 && end > start);
+  const mounts = view.match(/h\(MagnetField, \{ key: 'dots', theme \}\)/g) || [];
+  assert.equal(mounts.length, 2, '冷启动与正常渲染各挂一处，与 2.9.2 一致');
+  const bootAt = view.indexOf("h('div', { key: 'boot', className: 'dmxb-boot'");
+  const firstDots = view.indexOf("h(MagnetField, { key: 'dots', theme })");
+  assert.ok(firstDots > 0 && firstDots < bootAt, '冷启动分支需在加载态之前挂点阵');
+  const styleAt = view.indexOf("h('style', { key: 'librarycss' }, LIBRARY_CSS)");
+  const secondDots = view.indexOf("h(MagnetField, { key: 'dots', theme })", styleAt);
+  const scrollAt = view.indexOf("h('div', { key: 'scroll', className: 'dmxb-scroll' }", styleAt);
+  assert.ok(styleAt > 0 && secondDots > styleAt && secondDots < scrollAt, '正常渲染需在精简样式之后、滚动层之前挂点阵');
+  const cssStart = rootSource.indexOf('const LIBRARY_CSS = String.raw`');
+  const cssEnd = rootSource.indexOf('`;', cssStart);
+  const css = rootSource.slice(cssStart, cssEnd);
+  assert.doesNotMatch(css, /\.dmxb-dots\s*\{[^}]*display:\s*none/, '精简层不得隐藏磁吸点阵');
+  assert.ok(rootSource.includes('function MagnetField({ theme })'), 'MagnetField 实现仍需保留');
 });
 
 test('记忆日历改为近 14 周热力格，保留月份键与摘要口径', () => {
